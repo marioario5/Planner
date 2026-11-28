@@ -34,6 +34,8 @@ __ICON__
   .field input::selection { background: rgba(212, 168, 67, 0.45); }
   .field .mask { position: absolute; inset: 0; pointer-events: none; color: var(--ink); white-space: pre; overflow: hidden; }
   .field:focus-within { box-shadow: 3px 3px 0 var(--ink-light); }
+  .remember { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 7px; letter-spacing: 1px; color: var(--ink-light); cursor: pointer; user-select: none; }
+  .remember input { width: 12px; height: 12px; margin: 0; accent-color: var(--ink); cursor: pointer; }
   #r { margin-top: 18px; min-height: 16px; font-size: 7px; letter-spacing: 1px; color: var(--ink-light); text-align: center; }
 </style>
 </head>
@@ -47,6 +49,7 @@ __ICON__
 <input id="q" type="text" name="q" placeholder="search" aria-label="Search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" autofocus>
 <div id="m" class="mask" aria-hidden="true"></div>
 </div>
+<label class="remember"><input id="rem" type="checkbox"> remember me</label>
 </form>
 <div id="r" aria-live="polite"></div>
 </main>
@@ -75,18 +78,56 @@ __PRINTER_JS__
     });
   }
   startPrinter(document.getElementById('printer'));
+
+  // "remember me": the key (not the password) is kept in this browser's IndexedDB. It cannot be read back out, only used, and it
+  // opens only this page. Visit the page with #forget on the end to remove it from this device.
+  var remember = document.getElementById('rem');
+  function db() {
+    return new Promise(function (resolve, reject) {
+      var r = indexedDB.open('lock', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('k'); };
+      r.onsuccess = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error); };
+    });
+  }
+  function keep(op, value) {
+    return db().then(function (d) {
+      return new Promise(function (resolve) {
+        var store = d.transaction('k', op === 'get' ? 'readonly' : 'readwrite').objectStore('k');
+        var req = op === 'get' ? store.get('key') : op === 'put' ? store.put(value, 'key') : store.delete('key');
+        req.onsuccess = function () { resolve(req.result || null); };
+        req.onerror = function () { resolve(null); };
+      });
+    }).catch(function () { return null; });
+  }
+  function show(html) {
+    document.open();
+    document.write(html);
+    document.close();
+  }
+  if (location.hash === '#forget') {
+    keep('delete').then(function () { history.replaceState(null, '', location.pathname + location.search); out.textContent = 'forgotten'; });
+  } else {
+    keep('get').then(function (key) {
+      if (!key) return;
+      decryptWithKey(key, blob).then(function (html) {
+        if (html) show(html);
+        else keep('delete'); // the password changed: the remembered key no longer fits
+      });
+    });
+  }
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var q = input.value;
     out.textContent = '';
     if (!q || busy) return;
     busy = true;
-    decryptBlob(q, blob).then(function (html) {
+    unlockWithPassword(q, blob).then(function (opened) {
       busy = false;
-      if (html) {
-        document.open();
-        document.write(html);
-        document.close();
+      if (opened) {
+        var saved = remember.checked ? keep('put', opened.key) : keep('delete');
+        saved.then(function () { show(opened.html); });
       } else {
         out.textContent = 'no results';
       }

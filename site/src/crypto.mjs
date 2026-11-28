@@ -14,24 +14,45 @@ export function fromBase64(b64) {
   return out;
 }
 
-/** The decrypted text, or null if the password is wrong (or the blob is damaged). Never throws. */
-export async function decryptBlob(secret, b64) {
+/** The AES key for this password and this blob's salt. It cannot be exported, only used, so it can be kept on the device. */
+export async function deriveBlobKey(secret, b64) {
+  const salt = fromBase64(b64).slice(0, SALT_BYTES);
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt'],
+  );
+}
+
+/** The decrypted text, or null if the key is wrong (or the blob is damaged). Never throws. */
+export async function decryptWithKey(key, b64) {
   try {
     const raw = fromBase64(b64);
-    const salt = raw.slice(0, SALT_BYTES);
     const iv = raw.slice(SALT_BYTES, SALT_BYTES + IV_BYTES);
     const data = raw.slice(SALT_BYTES + IV_BYTES);
-    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey']);
-    const key = await crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
-      material,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt'],
-    );
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, tagLength: 128 }, key, data);
     return new TextDecoder().decode(plain);
   } catch {
     return null;
   }
+}
+
+/** { html, key } for the right password, or null for a wrong one. The key is what "remember me" keeps. Never throws. */
+export async function unlockWithPassword(secret, b64) {
+  try {
+    const key = await deriveBlobKey(secret, b64);
+    const html = await decryptWithKey(key, b64);
+    return html === null ? null : { html, key };
+  } catch {
+    return null;
+  }
+}
+
+/** The decrypted text, or null if the password is wrong (or the blob is damaged). Never throws. */
+export async function decryptBlob(secret, b64) {
+  const opened = await unlockWithPassword(secret, b64);
+  return opened ? opened.html : null;
 }

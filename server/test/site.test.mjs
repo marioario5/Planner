@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import vm from 'node:vm';
 import { buildSite, validateConfig } from '../../site/build-lib.mjs';
-import { decryptBlob, fromBase64, IV_BYTES, PBKDF2_ITERATIONS, SALT_BYTES } from '../../site/src/crypto.mjs';
+import { decryptBlob, decryptWithKey, deriveBlobKey, fromBase64, IV_BYTES, PBKDF2_ITERATIONS, SALT_BYTES, unlockWithPassword } from '../../site/src/crypto.mjs';
 import { encryptBlob } from '../../site/encrypt.mjs';
 import { iconLinks, iconPixels, iconPng } from '../../site/icon.mjs';
 import { inflateSync } from 'node:zlib';
@@ -346,8 +346,26 @@ describe('site: the lock', () => {
     expect(await decryptBlob(PASSWORD, 'not base64 !!')).toBeNull();
   });
 
-  it('each encryption uses a fresh salt and IV', () => {
-    expect(encryptBlob(PASSWORD, 'same')).not.toBe(encryptBlob(PASSWORD, 'same'));
+  it('each encryption uses a fresh IV, and the salt stays the same for one password so a remembered key survives a rebuild', () => {
+    const a = fromBase64(encryptBlob(PASSWORD, 'same'));
+    const b = fromBase64(encryptBlob(PASSWORD, 'same'));
+    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(false);
+    expect(Buffer.from(a.slice(0, SALT_BYTES)).equals(Buffer.from(b.slice(0, SALT_BYTES)))).toBe(true);
+    expect(Buffer.from(a.slice(SALT_BYTES, SALT_BYTES + IV_BYTES)).equals(Buffer.from(b.slice(SALT_BYTES, SALT_BYTES + IV_BYTES)))).toBe(false);
+    const other = fromBase64(encryptBlob(PASSWORD + '2', 'same'));
+    expect(Buffer.from(a.slice(0, SALT_BYTES)).equals(Buffer.from(other.slice(0, SALT_BYTES)))).toBe(false); // another password, another salt
+  });
+
+  it('remember me: a key kept from one build opens the next build, and does not open one made with another password', async () => {
+    const first = encryptBlob(PASSWORD, 'version one');
+    const opened = await unlockWithPassword(PASSWORD, first);
+    expect(opened.html).toBe('version one');
+    const rebuilt = encryptBlob(PASSWORD, 'version two'); // a new build: new IV, same salt
+    expect(await decryptWithKey(opened.key, rebuilt)).toBe('version two');
+    expect(await decryptWithKey(opened.key, encryptBlob(PASSWORD + 'x', 'changed password'))).toBeNull();
+    expect(await unlockWithPassword('wrong', first)).toBeNull();
+    const key = await deriveBlobKey(PASSWORD, first);
+    await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow(); // the kept key cannot be read back out
   });
 });
 
@@ -390,11 +408,38 @@ describe('site: the build and the locked page', () => {
     expect(appHtml).not.toMatch(/^export /m);
   });
 
-  /** Runs the served page's own script against a tiny fake document, like a browser would. */
-  async function runPage(html, typed) {
+  /** A tiny in-memory stand-in for IndexedDB: the page only uses open, a store, and get/put/delete on one key. */
+  function fakeIndexedDB(store) {
+    const request = (fn) => {
+      const q = {};
+      setTimeout(() => { q.result = fn(); q.onsuccess?.(); });
+      return q;
+    };
+    return {
+      open() {
+        const r = {};
+        setTimeout(() => {
+          r.result = {
+            createObjectStore() {},
+            transaction: () => ({ objectStore: () => ({ get: (k) => request(() => store.get(k)), put: (v, k) => request(() => store.set(k, v)), delete: (k) => request(() => store.delete(k)) }) }),
+          };
+          r.onupgradeneeded?.();
+          r.onsuccess?.();
+        });
+        return r;
+      },
+    };
+  }
+
+  /**
+   * Runs the served page's own script against a tiny fake document, like a browser would.
+   * `typed` null = nobody types (the page opens by itself or stays locked); `remember` ticks the box; `store` is the device's saved key.
+   */
+  async function runPage(html, typed, { remember = false, store = new Map(), hash = '' } = {}) {
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-    const stub = () => ({ listeners: {}, value: '', textContent: '', addEventListener(t, fn) { this.listeners[t] = fn; } });
-    const els = { f: stub(), q: stub(), r: stub(), m: stub() };
+    const stub = () => ({ listeners: {}, value: '', textContent: '', checked: false, addEventListener(t, fn) { this.listeners[t] = fn; } });
+    const els = { f: stub(), q: stub(), r: stub(), m: stub(), rem: stub() };
+    els.rem.checked = remember;
     const written = [];
     const document = {
       getElementById: (id) => els[id],
@@ -402,13 +447,17 @@ describe('site: the build and the locked page', () => {
       write: (s) => written.push(s),
       close: () => written.push('close'),
     };
-    const ctx = vm.createContext({ document, crypto: globalThis.crypto, atob, TextEncoder, TextDecoder, Uint8Array, Promise });
-    for (const s of scripts) vm.runInContext(s, ctx);
-    els.q.value = typed;
-    els.q.listeners.input?.();
-    els.f.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 1500)); // PBKDF2 takes a moment
-    return { out: els.r.textContent, mask: els.m.textContent, written };
+    const location = { hash, pathname: '/', search: '' };
+    const history = { replaceState: (_a, _b, url) => { location.hash = url.includes('#') ? location.hash : ''; } };
+    const ctx = vm.createContext({ document, location, history, indexedDB: fakeIndexedDB(store), crypto: globalThis.crypto, atob, TextEncoder, TextDecoder, Uint8Array, Promise, setTimeout });
+    for (const sc of scripts) vm.runInContext(sc, ctx);
+    if (typed !== null) {
+      els.q.value = typed;
+      els.q.listeners.input?.();
+      els.f.listeners.submit({ preventDefault() {} });
+    }
+    await new Promise((r) => setTimeout(r, typed === null ? 600 : 1500)); // PBKDF2 takes a moment when a password is typed
+    return { out: els.r.textContent, mask: els.m.textContent, written, store };
   }
 
   it('a wrong guess behaves like an ordinary empty search: no error, no hint, nothing written', async () => {
@@ -431,4 +480,44 @@ describe('site: the build and the locked page', () => {
     const { written } = await runPage(html, PASSWORD);
     expect(written).toEqual(['open', appHtml, 'close']);
   });
+
+  it('remember me: ticking the box keeps the key on the device; not ticking keeps nothing', async () => {
+    const { html, appHtml } = await getBuilt();
+    const off = await runPage(html, PASSWORD);
+    expect(off.store.size).toBe(0);
+    const on = await runPage(html, PASSWORD, { remember: true });
+    expect(on.written).toEqual(['open', appHtml, 'close']);
+    expect(on.store.size).toBe(1);
+  });
+
+  it('a device that remembers the key opens the page by itself, with nothing typed', async () => {
+    const { html, appHtml } = await getBuilt();
+    const { store } = await runPage(html, PASSWORD, { remember: true });
+    const again = await runPage(html, null, { store });
+    expect(again.written).toEqual(['open', appHtml, 'close']);
+  });
+
+  it('a remembered key still opens a rebuilt page (new IV, same salt)', async () => {
+    const { html } = await getBuilt();
+    const { store } = await runPage(html, PASSWORD, { remember: true });
+    const rebuilt = await buildSite({ url: URL_, token: TOKEN + 'x', password: PASSWORD });
+    const again = await runPage(rebuilt.html, null, { store });
+    expect(again.written).toEqual(['open', rebuilt.appHtml, 'close']);
+  });
+
+  it('a key from another password stays locked and is forgotten; #forget removes a remembered key', async () => {
+    const { html } = await getBuilt();
+    const old = await buildSite({ url: URL_, token: TOKEN, password: PASSWORD + '-old' });
+    const { store } = await runPage(old.html, PASSWORD + '-old', { remember: true });
+    expect(store.size).toBe(1);
+    const stale = await runPage(html, null, { store });
+    expect(stale.written).toEqual([]);
+    expect(store.size).toBe(0);
+    const kept = await runPage(html, PASSWORD, { remember: true });
+    expect(kept.store.size).toBe(1);
+    const gone = await runPage(html, null, { store: kept.store, hash: '#forget' });
+    expect(gone.written).toEqual([]);
+    expect(gone.store.size).toBe(0);
+  });
 });
+

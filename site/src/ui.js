@@ -464,8 +464,25 @@
     kids.push(h('div', { class: 'hint' }, 'drag a slip between trays, or use its buttons · hold a flag 2 seconds if its times are wrong'));
     kids.push(h('div', { class: 'acts' },
       h('button', { onclick: function () { refresh(true); } }, state.loading ? 'FETCHING...' : '[ REPRINT ]'),
-      h('button', { class: 'quiet', onclick: function () { location.reload(); } }, 'LOCK')));
+      h('button', { class: 'quiet', onclick: lockAndForget }, 'LOCK')));
     $('foot').replaceChildren.apply($('foot'), kids);
+  }
+
+  /** LOCK: forget the key "remember me" kept on this device (if any), then reload, so the page asks for the password again. */
+  function lockAndForget() {
+    function done() { location.reload(); }
+    try {
+      var r = indexedDB.open('lock', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('k'); };
+      r.onsuccess = function () {
+        try {
+          var q = r.result.transaction('k', 'readwrite').objectStore('k').delete('key');
+          q.onsuccess = done;
+          q.onerror = done;
+        } catch (e) { done(); }
+      };
+      r.onerror = done;
+    } catch (e) { done(); }
   }
 
   /** "2/4" for a sheet that has checklist items, else ''. */
