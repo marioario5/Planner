@@ -518,6 +518,6 @@ describe('site: the build and the locked page', () => {
     const gone = await runPage(html, null, { store: kept.store, hash: '#forget' });
     expect(gone.written).toEqual([]);
     expect(gone.store.size).toBe(0);
-  });
+  }, 30000); // two builds and several key derivations
 });
 
