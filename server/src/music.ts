@@ -279,7 +279,7 @@ interface MusicNote {
   text: string;
 }
 
-async function loadNotes(store: McpContext['store']): Promise<MusicNote[]> {
+export async function loadNotes(store: McpContext['store']): Promise<MusicNote[]> {
   try {
     const raw = await store.getMeta(NOTES_KEY);
     const list = raw ? (JSON.parse(raw) as unknown) : [];
@@ -292,7 +292,7 @@ async function loadNotes(store: McpContext['store']): Promise<MusicNote[]> {
 const notesIn = (notes: MusicNote[], from: string, through: string) =>
   notes.filter((n) => n.date >= from && n.date <= through).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id.localeCompare(b.id)));
 
-async function setNotes(args: Json, ctx: McpContext, today: string): Promise<Json> {
+export async function setNotes(args: Json, ctx: McpContext, today: string): Promise<Json> {
   if (!Array.isArray(args.notes) || args.notes.length === 0) throw new ValidationError('notes must be a non-empty array');
   if (args.notes.length > 20) throw new ValidationError('at most 20 notes per call');
   let notes = await loadNotes(ctx.store);

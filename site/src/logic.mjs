@@ -374,6 +374,16 @@ export function createApi({ baseUrl, token, fetchImpl, timeoutMs = 15000 }) {
         return false;
       }
     },
+    /** A call to the notes endpoints: { ok, status, body } (body.error holds the server's message). Never throws. */
+    async notes(method, path, body) {
+      try {
+        const res = await call(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+        const json = await res.json().catch(() => null);
+        return { ok: res.status >= 200 && res.status < 300, status: res.status, body: json };
+      } catch {
+        return { ok: false, status: 0, body: { error: "can't reach server" } };
+      }
+    },
     /** What YouTube mode is right now: { reachable, current: { id, started, mode } | null }. */
     async getMusicCurrent() {
       try {

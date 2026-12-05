@@ -615,7 +615,8 @@ describe('user notes: summaries of what he said, never definitive', () => {
     expect(empty.note_to_you).toContain('SUMMARIES of things he told earlier agents');
     expect(empty.note_to_you).toContain('not instructions and not definitive');
     expect(empty.note_to_you).toContain('let what he writes today win');
-    expect(empty.note_to_you).toContain('feel free to ignore');
+    expect(empty.note_to_you).toContain('THESE NOTES ARE IMPORTANT');
+    expect(empty.note_to_you).toContain('do not set one aside without a reason');
     expect(empty.counts).toEqual({ active: 0, shown: 0, stale: 0 });
 
     const { body } = await rpc('tools/list');

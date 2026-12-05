@@ -463,6 +463,7 @@
     }
     kids.push(h('div', { class: 'hint' }, 'drag a slip between trays, or use its buttons · hold a flag 2 seconds if its times are wrong'));
     kids.push(h('div', { class: 'acts' },
+      h('button', { onclick: openNotes }, 'NOTES'),
       h('button', { onclick: function () { refresh(true); } }, state.loading ? 'FETCHING...' : '[ REPRINT ]'),
       h('button', { class: 'quiet', onclick: lockAndForget }, 'LOCK')));
     $('foot').replaceChildren.apply($('foot'), kids);
@@ -626,6 +627,186 @@
       if (!cancelled && d.over) drop(d.id, d.over);
       else render();
     }
+  }
+
+  // ---- notes: write and manage the planner's notes and the music notes ----
+  // The planner notes are read by the planner (the weekly review picks up to 20 of them for the daily scheduler and looks after the
+  // rest); the music notes are read only by the YouTube experiment. What is typed here is his own words. The screen is its own layer
+  // (not redrawn with the desk), and what is half typed is kept in `draft` across redraws of the screen itself.
+  var NOTE_KINDS = [
+    ['fact', 'FACT', 'something true right now'],
+    ['preference', 'PREFERENCE', 'how I like things'],
+    ['pattern', 'PATTERN', 'something I notice about myself'],
+    ['idea', 'IDEA', 'something I want to try'],
+  ];
+  var notes = { open: false, tab: 'planner', planner: null, music: null, error: '', busy: false, editing: null, showResolved: false };
+  var draft = { kind: 'fact', text: '', date: '' };
+
+  function noteId() { return 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function noteDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    return m ? MONTHS[+m[2] - 1] + ' ' + +m[3] : '';
+  }
+  function localToday() {
+    if (state.date) return state.date;
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function closeNotes() {
+    notes.open = false;
+    var p = $('npanel');
+    if (p) p.remove();
+    document.removeEventListener('keydown', onNotesKey);
+  }
+  function onNotesKey(e) { if (e.key === 'Escape') closeNotes(); }
+
+  function loadNotes() {
+    var tab = notes.tab;
+    var req = tab === 'planner' ? api.notes('GET', '/api/notes') : api.notes('GET', '/api/music-notes');
+    return req.then(function (r) {
+      if (!r.ok) { notes.error = (r.body && r.body.error) || 'could not load the notes'; drawNotes(); return; }
+      if (tab === 'planner') notes.planner = r.body; else notes.music = r.body.notes || [];
+      notes.error = '';
+      drawNotes();
+    });
+  }
+
+  /** Sends one change, then reloads the list. `done` runs on success (clear the box, leave edit mode). */
+  function saveNote(method, path, body, done) {
+    if (notes.busy) return;
+    notes.busy = true;
+    notes.error = '';
+    api.notes(method, path, body).then(function (r) {
+      notes.busy = false;
+      if (!r.ok) { notes.error = (r.body && r.body.error) || 'could not save'; drawNotes(); return; }
+      if (done) done();
+      return loadNotes();
+    });
+  }
+
+  function openNotes() {
+    if (notes.open) return;
+    notes.open = true;
+    draft.date = localToday();
+    document.addEventListener('keydown', onNotesKey);
+    var p = h('div', { class: 'npanel', id: 'npanel', onclick: function (e) { if (e.target === e.currentTarget) closeNotes(); } });
+    document.body.appendChild(p);
+    drawNotes();
+    loadNotes();
+  }
+
+  function noteCard(n, music) {
+    var editing = notes.editing === n.id;
+    var metaKids = [];
+    if (!music) {
+      metaKids.push(h('span', { class: 'kind' }, (n.kind || '').toUpperCase()));
+      metaKids.push(h('span', {}, 'noted ' + noteDate(n.noted_on)));
+      if (n.featured) metaKids.push(h('span', { class: 'star' }, '★ THE SCHEDULER SEES THIS'));
+      if (n.stale) metaKids.push(h('span', { class: 'stale' }, 'may be out of date'));
+    } else {
+      metaKids.push(h('span', { class: 'kind' }, noteDate(n.date)));
+    }
+    var body;
+    if (editing) {
+      var ta = h('textarea', { maxlength: '300', rows: '3' });
+      ta.value = n.text;
+      var count = h('span', { class: 'ncount' }, n.text.length + '/300');
+      ta.addEventListener('input', function () { count.textContent = ta.value.length + '/300'; });
+      body = h('div', { class: 'nedit' }, ta,
+        h('div', { class: 'nrow' }, count,
+          h('span', { class: 'nacts' },
+            h('button', { class: 'nbtn quiet', onclick: function () { notes.editing = null; drawNotes(); } }, 'CANCEL'),
+            h('button', { class: 'nbtn', onclick: function () {
+              var text = ta.value.trim();
+              if (!text) { notes.error = 'a note needs some text'; drawNotes(); return; }
+              saveNote('PUT', (music ? '/api/music-notes/' : '/api/notes/') + encodeURIComponent(n.id), { text: text }, function () { notes.editing = null; });
+            } }, 'SAVE'))));
+      setTimeout(function () { ta.focus(); }, 0);
+    } else {
+      var acts = [h('button', { class: 'nbtn quiet', onclick: function () { notes.editing = n.id; drawNotes(); } }, 'EDIT')];
+      if (!music && n.__resolved) {
+        acts.push(h('button', { class: 'nbtn quiet', onclick: function () { saveNote('PUT', '/api/notes/' + encodeURIComponent(n.id), { status: 'active' }); } }, 'REOPEN'));
+      } else if (!music) {
+        acts.push(h('button', { class: 'nbtn quiet', onclick: function () { saveNote('PUT', '/api/notes/' + encodeURIComponent(n.id), { status: 'resolved' }); } }, 'NO LONGER TRUE'));
+      }
+      acts.push(h('button', { class: 'nbtn danger', onclick: function () {
+        if (window.confirm('Delete this note for good?')) saveNote('DELETE', (music ? '/api/music-notes/' : '/api/notes/') + encodeURIComponent(n.id));
+      } }, 'DELETE'));
+      body = h('div', {}, h('p', {}, n.text), h('div', { class: 'nacts' }, acts));
+    }
+    return h('div', { class: 'note' + (n.__resolved ? ' resolved' : '') }, h('div', { class: 'meta' }, metaKids), body);
+  }
+
+  function drawNotes() {
+    var panel = $('npanel');
+    if (!panel) return;
+    var scroller = panel.querySelector('.nbody');
+    var scrollTop = scroller ? scroller.scrollTop : 0;
+    var music = notes.tab === 'music';
+
+    // the box for a new note
+    var ta = h('textarea', { maxlength: '300', rows: '3', placeholder: music ? 'e.g. Eagles are on tonight, so YouTube will be on' : 'write it the way you would say it' });
+    ta.value = draft.text;
+    var count = h('span', { class: 'ncount' }, draft.text.length + '/300');
+    ta.addEventListener('input', function () { draft.text = ta.value; count.textContent = ta.value.length + '/300'; });
+    var top = [];
+    if (music) {
+      var date = h('input', { type: 'date' });
+      date.value = draft.date;
+      date.addEventListener('change', function () { draft.date = date.value; });
+      top.push(date);
+    } else {
+      var hint = h('p', { class: 'nkindhint' });
+      var chips = h('div', { class: 'nkinds' }, NOTE_KINDS.map(function (k) {
+        return h('button', { class: draft.kind === k[0] ? 'on' : '', onclick: function () { draft.kind = k[0]; drawNotes(); } }, k[1]);
+      }));
+      NOTE_KINDS.forEach(function (k) { if (k[0] === draft.kind) hint.textContent = k[2]; });
+      top.push(chips, hint);
+    }
+    var form = h('div', { class: 'nform' }, top, ta,
+      h('div', { class: 'nrow' }, count,
+        h('button', { class: 'nbtn', onclick: function () {
+          var text = ta.value.trim();
+          if (!text) { notes.error = 'write something first'; drawNotes(); return; }
+          if (music) saveNote('PUT', '/api/music-notes/' + noteId(), { text: text, date: draft.date || localToday() }, function () { draft.text = ''; });
+          else saveNote('PUT', '/api/notes/' + noteId(), { kind: draft.kind, text: text }, function () { draft.text = ''; });
+        } }, notes.busy ? 'SAVING...' : 'ADD NOTE')));
+
+    // the list
+    var list = [];
+    if (music) {
+      if (notes.music === null) list.push(h('div', { class: 'nempty' }, 'loading...'));
+      else if (!notes.music.length) list.push(h('div', { class: 'nempty' }, 'no music notes yet'));
+      else notes.music.forEach(function (n) { list.push(noteCard(n, true)); });
+    } else if (notes.planner === null) {
+      list.push(h('div', { class: 'nempty' }, 'loading...'));
+    } else {
+      var active = notes.planner.notes || [];
+      var resolved = (notes.planner.resolved || []).map(function (n) { return Object.assign({ __resolved: true }, n); });
+      if (!active.length) list.push(h('div', { class: 'nempty' }, 'no notes yet'));
+      var picked = active.filter(function (n) { return n.featured; });
+      var rest = active.filter(function (n) { return !n.featured; });
+      if (picked.length) { list.push(h('div', { class: 'nlead' }, 'THE SCHEDULER SEES THESE (' + picked.length + ')')); picked.forEach(function (n) { list.push(noteCard(n, false)); }); }
+      if (rest.length) { list.push(h('div', { class: 'nlead' }, picked.length ? 'KEPT, READ BY THE WEEKLY REVIEW (' + rest.length + ')' : 'YOUR NOTES (' + rest.length + ')')); rest.forEach(function (n) { list.push(noteCard(n, false)); }); }
+      if (resolved.length) {
+        list.push(h('button', { class: 'nbtn quiet', style: 'margin:4px 0 8px', onclick: function () { notes.showResolved = !notes.showResolved; drawNotes(); } }, (notes.showResolved ? 'HIDE' : 'SHOW') + ' NO LONGER TRUE (' + resolved.length + ')'));
+        if (notes.showResolved) resolved.forEach(function (n) { list.push(noteCard(n, false)); });
+      }
+    }
+
+    var intro = music
+      ? 'Music notes are only for the YouTube experiment: why YouTube was on or off on a day. The planner does not read them.'
+      : 'These notes steer your plan. The planner reads the ones the weekly review picks (up to 20), plus anything you add, and takes them seriously. Write anything it should know about you.';
+    var tabs = h('div', { class: 'ntabs' },
+      h('button', { class: !music ? 'on' : '', onclick: function () { if (notes.tab !== 'planner') { notes.tab = 'planner'; notes.editing = null; notes.error = ''; drawNotes(); loadNotes(); } } }, 'PLANNER NOTES'),
+      h('button', { class: music ? 'on' : '', onclick: function () { if (notes.tab !== 'music') { notes.tab = 'music'; notes.editing = null; notes.error = ''; drawNotes(); loadNotes(); } } }, 'MUSIC NOTES'));
+    var dlg = h('div', { class: 'ndlg' },
+      h('div', { class: 'nhead' }, h('h2', {}, 'NOTES'), h('button', { onclick: closeNotes }, 'CLOSE')),
+      tabs,
+      h('div', { class: 'nbody' }, h('p', { class: 'nintro' }, intro), form, h('div', { class: 'nerr' }, notes.error), list));
+    panel.replaceChildren(dlg);
+    var s2 = panel.querySelector('.nbody');
+    if (s2) s2.scrollTop = scrollTop;
   }
 
   // ---- go ----

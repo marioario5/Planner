@@ -5,6 +5,7 @@ import { isCalcRestDay, loadCalcSource } from './calc-source';
 import { FirebaseSite, parseResets } from './firebase';
 import { handleMcpPost } from './mcp';
 import { handleMusicMcpPost } from './music';
+import { handleNotesApi, isNotesPath } from './notes-api';
 import { currentMode, putWatch } from './watch';
 import { runningTask } from './running';
 import { slippingSection } from './slipping';
@@ -42,7 +43,7 @@ function allowedOrigins(env: Pick<Env, 'ALLOWED_ORIGINS'>): string[] {
     .filter(Boolean);
 }
 
-const isApiPath = (path: string) => path === '/api/rating' || path.startsWith('/api/music/') || path.startsWith('/api/watch/') || path === '/api/running' || path.startsWith('/api/gym/') || path === '/api/tasks' || path.startsWith('/api/tasks/');
+const isApiPath = (path: string) => isNotesPath(path) || path === '/api/rating' || path.startsWith('/api/music/') || path.startsWith('/api/watch/') || path === '/api/running' || path.startsWith('/api/gym/') || path === '/api/tasks' || path.startsWith('/api/tasks/');
 
 /**
  * Lets the planner website (a different origin) call the app API. Only origins on the allow list get CORS headers, so
@@ -140,7 +141,7 @@ async function handleInner(
 
   const isMcp = path === '/mcp' || path.startsWith('/mcp/');
   const isMusicMcp = path === '/music/mcp' || path.startsWith('/music/mcp/');
-  const isApi = path === '/api/tasks' || path.startsWith('/api/tasks/') || path === '/api/rating' || path.startsWith('/api/gym/') || path === '/api/running' || path.startsWith('/api/music/') || path.startsWith('/api/watch/');
+  const isApi = path === '/api/tasks' || path.startsWith('/api/tasks/') || path === '/api/rating' || path.startsWith('/api/gym/') || path === '/api/running' || path.startsWith('/api/music/') || path.startsWith('/api/watch/') || isNotesPath(path);
   if (!isMcp && !isMusicMcp && !isApi) return json({ error: 'not found' }, 404);
 
   if (!tokenConfigured(env.API_TOKEN)) {
@@ -200,6 +201,12 @@ async function handleInner(
       const session = parseMusic(musicId, body);
       await store.saveMusic(session);
       return json(session);
+    }
+
+    if (isNotesPath(path)) {
+      // The website's notes screen (planner notes and music notes).
+      const result = await handleNotesApi(request, path, { store, timeZone, now, sync });
+      return json(result.body, result.status);
     }
 
     if (path.startsWith('/api/watch/')) {

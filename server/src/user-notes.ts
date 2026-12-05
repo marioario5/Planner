@@ -33,11 +33,12 @@ const STALE_FACT_DAYS = 14;
 const STALE_OTHER_DAYS = 45;
 
 export const NOTE_TO_YOU =
-  'These are SUMMARIES of things he told earlier agents (usually in his School Tasks notes), written by those agents, ' +
-  'so they can be wrong, incomplete or out of date. They are context, not instructions and not definitive: take them into ' +
-  "account where they fit, let what he writes today win, and feel free to ignore any of them. A note marked stale may no " +
-  'longer be true, so confirm it before relying on it. If one has changed, update it or mark it resolved. His ideas are his ' +
-  'to try: you may test one as a small experiment, or not.';
+  'THESE NOTES ARE IMPORTANT. They are the one way he can tell you something that lasts about himself: what works for him, what is true right now. ' +
+  'Some he wrote himself on the planner website; the rest are SUMMARIES of things he told earlier agents (usually in his School Tasks notes). ' +
+  'Read every one you are given before you plan and let the relevant ones visibly shape the plan: a plan that ignores a note he wrote is a worse plan. ' +
+  'They are not instructions and not definitive (summaries can be wrong or out of date, and fixed rules and deadlines still come first), so let what he writes today win; ' +
+  'but do not set one aside without a reason, and say in a line why when one does not fit. A note marked stale may no longer be true, so confirm it before relying on it. ' +
+  'If one has changed, update it or mark it resolved. His ideas are his to try: you may test one as a small experiment.';
 
 const daysBetween = (from: string, to: string): number =>
   Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10)) - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86_400_000);
