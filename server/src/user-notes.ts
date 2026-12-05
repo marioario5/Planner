@@ -6,7 +6,27 @@
 
 import type { UserNote } from './tasks';
 
-export const MAX_ACTIVE_NOTES = 30;
+export const MAX_ACTIVE_NOTES = 200;
+/** The weekly review picks this many notes for the daily scheduler to read; it alone reads and tidies all of them. */
+export const MAX_FEATURED = 20;
+export const FEATURED_KEY = 'featured_notes';
+
+export interface Featured {
+  ids: string[];
+  setOn: string; // the planner day the weekly review made the pick
+  note: string | null;
+}
+
+export function parseFeatured(raw: string | null): Featured | null {
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as { ids?: unknown; set_on?: unknown; note?: unknown };
+    if (!Array.isArray(j.ids) || typeof j.set_on !== 'string') return null;
+    return { ids: j.ids.filter((x): x is string => typeof x === 'string'), setOn: j.set_on, note: typeof j.note === 'string' ? j.note : null };
+  } catch {
+    return null;
+  }
+}
 const MAX_RESOLVED_KEPT = 20;
 /** Facts rot fast (a package arrives, a date moves); patterns and preferences age slowly. */
 const STALE_FACT_DAYS = 14;
@@ -32,6 +52,10 @@ export interface UserNoteView {
   confirmed_on: string;
   /** Present when the note hasn't been confirmed for a while and may no longer be true. */
   stale?: string;
+  /** In the full list: whether the weekly review picked it for the scheduler. */
+  featured?: boolean;
+  /** In the scheduler's list: written since the weekly review's pick, so it has not been looked at yet. */
+  new?: boolean;
 }
 
 function view(n: UserNote, today: string): UserNoteView {
@@ -43,21 +67,51 @@ function view(n: UserNote, today: string): UserNoteView {
   return v;
 }
 
-export function viewUserNotes(notes: UserNote[], today: string, includeResolved = false) {
-  const active = notes.filter((n) => n.status === 'active').map((n) => view(n, today));
+/**
+ * What the scheduler sees by default: the notes the weekly review picked (at most MAX_FEATURED), plus any written since the pick so
+ * a note it just saved is not forgotten. With no pick yet, the newest few. `everything` (the weekly review) returns every active note
+ * flagged with whether it is picked, and the resolved ones.
+ */
+export function viewUserNotes(notes: UserNote[], today: string, everything = false, featured: Featured | null = null) {
+  const active = notes.filter((n) => n.status === 'active');
+  const picked = new Set(featured?.ids ?? []);
+  let shown: UserNote[];
+  if (everything) shown = active;
+  else if (featured) shown = active.filter((n) => picked.has(n.id) || n.notedOn > featured.setOn);
+  else {
+    const newest = new Set([...active].sort((a, b) => (a.confirmedOn < b.confirmedOn ? 1 : -1)).slice(0, MAX_FEATURED).map((n) => n.id));
+    shown = active.filter((n) => newest.has(n.id));
+  }
+
+  const views = shown.map((n) => {
+    const v = view(n, today);
+    if (everything && featured) v.featured = picked.has(n.id);
+    if (!everything && featured && !picked.has(n.id)) v.new = true;
+    return v;
+  });
   const out: {
     note_to_you: string;
     today: string;
-    counts: { active: number; stale: number };
+    counts: { active: number; shown: number; stale: number };
+    featured_on?: string;
+    featured_note?: string;
+    others?: string;
     notes: UserNoteView[];
     resolved?: UserNoteView[];
   } = {
     note_to_you: NOTE_TO_YOU,
     today,
-    counts: { active: active.length, stale: active.filter((v) => v.stale).length },
-    notes: active,
+    counts: { active: active.length, shown: views.length, stale: views.filter((v) => v.stale).length },
+    notes: views,
   };
-  if (includeResolved) out.resolved = notes.filter((n) => n.status === 'resolved').map((n) => view(n, today));
+  if (featured) {
+    out.featured_on = featured.setOn;
+    if (featured.note) out.featured_note = featured.note;
+  }
+  if (!everything && active.length > views.length) {
+    out.others = `${active.length - views.length} more notes are kept. The weekly review reads all of them and picks the ones for you, so you do not need to look for the rest.`;
+  }
+  if (everything) out.resolved = notes.filter((n) => n.status === 'resolved').map((n) => view(n, today));
   return out;
 }
 

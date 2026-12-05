@@ -138,7 +138,7 @@ describe('mcp protocol', () => {
     expect(await res.text()).toBe('');
   });
 
-  it('lists the twenty-four tools with schemas', async () => {
+  it('lists the twenty-five tools with schemas', async () => {
     const { body } = await rpc('tools/list');
     expect(body.result.tools.map((t: any) => t.name)).toEqual([
       'set_daily_plan',
@@ -161,6 +161,7 @@ describe('mcp protocol', () => {
       'defer_commitment',
       'get_user_notes',
       'set_user_notes',
+      'set_featured_notes',
       'delete_user_note',
       'add_task',
       'update_task',
@@ -615,7 +616,7 @@ describe('user notes: summaries of what he said, never definitive', () => {
     expect(empty.note_to_you).toContain('not instructions and not definitive');
     expect(empty.note_to_you).toContain('let what he writes today win');
     expect(empty.note_to_you).toContain('feel free to ignore');
-    expect(empty.counts).toEqual({ active: 0, stale: 0 });
+    expect(empty.counts).toEqual({ active: 0, shown: 0, stale: 0 });
 
     const { body } = await rpc('tools/list');
     const desc = (n: string) => body.result.tools.find((t: any) => t.name === n).description as string;
@@ -698,20 +699,59 @@ describe('user notes: summaries of what he said, never definitive', () => {
     expect((await notes()).notes.map((x: any) => x.id)).toEqual(['raspi-ordered']);
   });
 
-  it('keeps the notes light: at most 30 active, and old resolved notes are pruned', async () => {
+  it('keeps the notes bounded: at most 200 active, and old resolved notes are pruned', async () => {
     const make = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ id: `n-${from + i}`, kind: 'fact', text: `note ${from + i}` }));
-    expect((await tool('set_user_notes', { notes: make(0, 20) })).isError).toBe(false);
-    expect((await tool('set_user_notes', { notes: make(20, 30) })).data.active).toBe(30);
-    const over = await tool('set_user_notes', { notes: make(30, 31) });
+    for (let from = 0; from < 200; from += 20) {
+      expect((await tool('set_user_notes', { notes: make(from, from + 20) })).isError).toBe(false);
+    }
+    expect((await notes(true)).counts.active).toBe(200);
+    const over = await tool('set_user_notes', { notes: make(200, 201) });
     expect(over.isError).toBe(true);
-    expect(over.text).toContain('keep at most 30');
+    expect(over.text).toContain('keep at most 200');
     // resolving frees room; only the newest 20 resolved are kept
     const resolveAll = (ids: number[]) => ids.map((i) => ({ id: `n-${i}`, status: 'resolved' }));
     await tool('set_user_notes', { notes: resolveAll(Array.from({ length: 20 }, (_, i) => i)) });
     await tool('set_user_notes', { notes: resolveAll(Array.from({ length: 5 }, (_, i) => 20 + i)) });
     const n = await notes(true);
-    expect(n.counts.active).toBe(5);
+    expect(n.counts.active).toBe(175);
     expect(n.resolved.length).toBe(20); // 25 resolved, oldest 5 pruned
+  });
+
+  it('the scheduler reads the weekly review\'s pick (at most 20) plus anything newer; the weekly review reads all', async () => {
+    const make = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ id: `n-${from + i}`, kind: 'fact', text: `note ${from + i}` }));
+    for (let from = 0; from < 60; from += 20) await tool('set_user_notes', { notes: make(from, from + 20) });
+    // no pick yet: the scheduler sees at most 20 and is told others are kept
+    const before = await notes();
+    expect(before.notes).toHaveLength(20);
+    expect(before.counts).toMatchObject({ active: 60, shown: 20 });
+    expect(before.others).toContain('40 more notes are kept');
+    // the weekly review picks 3
+    const picked = await tool('set_featured_notes', { ids: ['n-5', 'n-17', 'n-42'], note: 'energy and the machine' });
+    expect(picked.data).toMatchObject({ featured: 3 });
+    const after = await notes();
+    expect(after.notes.map((x: any) => x.id).sort()).toEqual(['n-17', 'n-42', 'n-5']);
+    expect(after.featured_note).toBe('energy and the machine');
+    expect(after.counts).toMatchObject({ active: 60, shown: 3 });
+    // a note written after the pick is shown, marked new, so what a run just saved is not forgotten
+    await callAt(pdt(10, 2), 'set_user_notes', { notes: [{ id: 'fresh-one', kind: 'pattern', text: 'new thing he said' }] });
+    const withNew = (await callAt(pdt(10, 3), 'get_user_notes', {})).data;
+    expect(withNew.notes.map((x: any) => x.id).sort()).toEqual(['fresh-one', 'n-17', 'n-42', 'n-5']);
+    expect(withNew.notes.find((x: any) => x.id === 'fresh-one').new).toBe(true);
+    // the weekly review sees everything, flagged
+    const all = (await tool('get_user_notes', { all: true })).data;
+    expect(all.notes).toHaveLength(61);
+    expect(all.notes.filter((x: any) => x.featured)).toHaveLength(3);
+  });
+
+  it('refuses a pick that is too long or names a note that is not active, and keeps the old pick', async () => {
+    await tool('set_user_notes', { notes: [{ id: 'one', kind: 'fact', text: 'x' }, { id: 'two', kind: 'fact', text: 'y' }] });
+    await tool('set_featured_notes', { ids: ['one'] });
+    expect((await tool('set_featured_notes', { ids: ['one', 'ghost'] })).isError).toBe(true);
+    expect((await tool('set_featured_notes', { ids: Array.from({ length: 21 }, (_, i) => `n-${i}`) })).isError).toBe(true);
+    expect((await tool('set_featured_notes', { ids: 'one' })).isError).toBe(true);
+    await tool('set_user_notes', { notes: [{ id: 'two', status: 'resolved' }] });
+    expect((await tool('set_featured_notes', { ids: ['two'] })).isError).toBe(true); // resolved notes cannot be picked
+    expect((await notes()).notes.map((x: any) => x.id)).toEqual(['one']);
   });
 });
 

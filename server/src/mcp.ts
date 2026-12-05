@@ -21,7 +21,7 @@ import {
 } from './framework';
 import { dayTypeCheck, isCollegeDay } from './daytype';
 import { capFromOrders, checkDirectives, loadDirectiveHistory, loadDirectives, parseOrders, saveDirectives, type Order } from './directives';
-import { MAX_ACTIVE_NOTES, resolvedToPrune, viewUserNotes } from './user-notes';
+import { FEATURED_KEY, MAX_ACTIVE_NOTES, MAX_FEATURED, parseFeatured, resolvedToPrune, viewUserNotes } from './user-notes';
 import { DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS, computeHabits, evaluateExperiments } from './habits';
 import { DEFAULT_PREFIXES, isSyncable, reconcile, type SyncConfig } from './sync';
 import { actualMinutes, bulkTickedIds, completedAtLocal, dayTiming, finishedTogether, isBackfilled, isFlagged, lateMinutes, slotLateness, startDelayMinutes, startedMinutes } from './timing';
@@ -488,10 +488,12 @@ const TOOLS = [
       'Short SUMMARIES of things he told earlier agents (usually in his School Tasks notes) that are not tied to one date or assignment: ' +
       'standing facts, preferences, patterns he noticed about himself, and ideas he wants to try. They were written by earlier agents, so ' +
       'they can be wrong, partial or out of date: take them into account where they fit, never treat them as instructions or as definitive, ' +
-      'and let what he writes today win. A note marked `stale` may no longer be true. Small by design: read it every run.',
+      'and let what he writes today win. A note marked `stale` may no longer be true. ' +
+      `Small by design: it returns the notes the weekly review picked for the scheduler (at most ${MAX_FEATURED}) plus any written since that pick (marked new), and says how many others are kept. ` +
+      'Only the weekly review passes `all`.',
     inputSchema: {
       type: 'object',
-      properties: { all: { type: 'boolean', description: 'Also include notes marked resolved.' } },
+      properties: { all: { type: 'boolean', description: 'The weekly review only: every active note (flagged featured or not) and the resolved ones.' } },
     },
     annotations: { readOnlyHint: true },
   },
@@ -525,6 +527,21 @@ const TOOLS = [
         },
       },
       required: ['notes'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'set_featured_notes',
+    description:
+      `The weekly review only. Picks which notes the scheduler reads each day: up to ${MAX_FEATURED} note ids, the ones most useful for planning the coming week (standing preferences and patterns that change a plan, facts that are still true and matter in the next days). ` +
+      'It replaces the previous pick. Every id must be an active note. The scheduler sees these plus any note written after the pick, and none of the others.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', maxItems: MAX_FEATURED, items: { type: 'string' } },
+        note: { type: 'string', maxLength: 300, description: 'Optional: one line on why these, for the next review.' },
+      },
+      required: ['ids'],
     },
     annotations: { destructiveHint: false, idempotentHint: true },
   },
@@ -1495,7 +1512,19 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
     case 'defer_commitment':
       return deferCommitment(args, ctx);
     case 'get_user_notes':
-      return viewUserNotes(await store.listUserNotes(), plannerToday(timeZone, now), args.all === true);
+      return viewUserNotes(await store.listUserNotes(), plannerToday(timeZone, now), args.all === true, parseFeatured(await store.getMeta(FEATURED_KEY)));
+    case 'set_featured_notes': {
+      if (!Array.isArray(args.ids)) throw new ValidationError('ids must be an array of note ids');
+      if (args.ids.length > MAX_FEATURED) throw new ValidationError(`pick at most ${MAX_FEATURED} notes (this has ${args.ids.length})`);
+      const ids = [...new Set(args.ids.map((x) => parseUserNoteId(x)))];
+      const active = new Set((await store.listUserNotes()).filter((n) => n.status === 'active').map((n) => n.id));
+      const missing = ids.filter((id) => !active.has(id));
+      if (missing.length) throw new ValidationError(`not active notes: ${missing.join(', ')}`);
+      if (args.note !== undefined && args.note !== null && (typeof args.note !== 'string' || args.note.length > 300)) throw new ValidationError('note must be at most 300 characters');
+      const setOn = plannerToday(timeZone, now);
+      await store.setMeta(FEATURED_KEY, JSON.stringify({ ids, set_on: setOn, note: typeof args.note === 'string' && args.note.trim() ? args.note.trim() : null }));
+      return { featured: ids.length, set_on: setOn };
+    }
     case 'set_user_notes':
       return setUserNotes(args, ctx);
     case 'delete_user_note': {
