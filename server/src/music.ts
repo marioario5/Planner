@@ -187,8 +187,8 @@ const TOOLS = [
   {
     name: 'get_watch_log',
     description:
-      'The YouTube videos he actually watched, reported by the Firefox extension: total minutes, minutes per mode (lecture or browsing, a guess from the title and channel), his top channels, the hours he starts watching, and the 40 most recent videos with title and channel. ' +
-      'It only counts a video once 30 seconds have played. Use it to see what he likes to watch and when; it says nothing about why. Optional `days` (default 14; there is no practical upper limit, so ask for as many days as you need, even years).',
+      'The YouTube videos he actually watched, reported by the Firefox extension: total minutes, minutes per mode (lecture or browsing, a guess from the title and channel), his top channels, the hours he starts watching, and the 40 most recent videos (every video of the day if that day has more) with title and channel. ' +
+      'It only counts a video once 15 seconds have played. Use it to see what he likes to watch and when; it says nothing about why. Optional `days` (default 14; there is no practical upper limit, so ask for as many days as you need, even years).',
     inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: MAX_DAYS } } },
     annotations: { readOnlyHint: true },
   },

@@ -143,9 +143,12 @@ export function sessionMakeup(sessionId: string, watches: WatchRecord[]): { play
 const localDate = (iso: string, timeZone: string): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 
+/** A video counts once it has played this many seconds in all. */
+export const MIN_PLAYED_S = 15;
+
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-/** The latest 40 videos, each stretch of the same video within a session merged into one line. */
+/** The latest 40 videos (more when a day has more), each stretch of the same video within a session merged into one line. */
 function recentVideos(rows: WatchRecord[], timeZone: string) {
   const merged = new Map<string, { date: string; start: string; title: string; channel: string; seconds: number; mode: MusicMode; at: string }>();
   for (const w of rows) {
@@ -154,17 +157,21 @@ function recentVideos(rows: WatchRecord[], timeZone: string) {
     if (cur) cur.seconds += w.watchedS;
     else merged.set(key, { date: localDate(w.startedAt, timeZone), start: localTime(w.startedAt, timeZone), title: w.title, channel: w.channel, seconds: w.watchedS, mode: w.mode, at: w.startedAt });
   }
-  return [...merged.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40).map(({ at, ...v }) => v);
+  const all = [...merged.values()].sort((a, b) => (a.at < b.at ? 1 : -1));
+  // the latest 40, but a day is never cut short: if the 40th video falls on a busy day, the rest of that day comes too
+  const lastDay = all[Math.min(39, all.length - 1)]?.date;
+  const keep = all.filter((v, i) => i < 40 || v.date === lastDay);
+  return keep.map(({ at, ...v }) => v);
 }
 
 /** What he watches: totals, favourite channels, the hours he watches, and the recent videos. */
 export function summarizeWatch(all: WatchRecord[], timeZone: string, today: string, days: number) {
   const from = plannerTimeToEpoch(shiftDate(today, -days), '00:00', timeZone);
   const inWindow = all.filter((w) => Date.parse(w.startedAt) >= from);
-  // one video can be several stretches (he paused it): it counts once it has played 30 seconds in all
+  // one video can be several stretches (he paused it): it counts once it has played MIN_PLAYED_S seconds in all
   const playedIn = new Map<string, number>();
   for (const w of inWindow) playedIn.set(w.videoId, (playedIn.get(w.videoId) ?? 0) + w.watchedS);
-  const real = inWindow.filter((w) => (playedIn.get(w.videoId) ?? 0) >= 30);
+  const real = inWindow.filter((w) => (playedIn.get(w.videoId) ?? 0) >= MIN_PLAYED_S);
   const minutes = (secs: number) => round1(secs / 60);
 
   const byMode: Record<string, number> = {};
@@ -183,7 +190,7 @@ export function summarizeWatch(all: WatchRecord[], timeZone: string, today: stri
   const total = real.reduce((n, w) => n + w.watchedS, 0);
   return {
     window_days: days,
-    note: 'Seconds actually played, from the Firefox extension. A video counts once it has played 30 seconds. `mode` is a guess from the title and channel.',
+    note: `Seconds actually played, from the Firefox extension. A video counts once it has played ${MIN_PLAYED_S} seconds. \`mode\` is a guess from the title and channel.`,
     videos_logged: new Set(real.map((w) => w.videoId)).size,
     total_minutes: minutes(total),
     minutes_by_mode: Object.fromEntries(Object.entries(byMode).map(([k, v]) => [k, minutes(v)])),

@@ -197,3 +197,34 @@ describe('the music tools have no practical limit on how far back they look', ()
     }
   });
 });
+
+describe('the watch log list and the play threshold', () => {
+  const callLog = async (store: MemoryTaskStore) => {
+    const res = await handleRequest(
+      new Request('https://x/music/mcp', { method: 'POST', headers: music, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_watch_log', arguments: { days: 7 } } }) }),
+      env, store, now,
+    );
+    return JSON.parse(((await res.json()) as any).result.content[0].text);
+  };
+  const row = (i: number, watchedS: number, startedAt: string) => ({
+    id: `r${i}`, sessionId: 'yt-1', videoId: `v${i}`, title: `Video ${i}`, channel: 'C', durationS: null,
+    startedAt, endedAt: startedAt, watchedS, mode: 'browsing' as const,
+  });
+
+  it('lists more than 40 videos when one day has more than 40, and counts a video after 15 seconds', async () => {
+    const store = new MemoryTaskStore();
+    for (let i = 0; i < 45; i++) await store.saveWatch(row(i, 60, new Date(Date.UTC(2026, 9, 20, 8, i * 10)).toISOString()));
+    await store.saveWatch(row(100, 16, '2026-10-19T20:00:00.000Z')); // the day before: 16 s counts
+    await store.saveWatch(row(101, 14, '2026-10-19T21:00:00.000Z')); // 14 s does not
+    const data = await callLog(store);
+    expect(data.videos_logged).toBe(46);
+    expect(data.recent).toHaveLength(45); // all of the busy day, and not the day before
+    expect(data.recent.every((v: any) => v.date === '2026-10-20')).toBe(true);
+  });
+
+  it('still stops at 40 when the days are quiet', async () => {
+    const store = new MemoryTaskStore();
+    for (let i = 0; i < 60; i++) await store.saveWatch(row(i, 60, new Date(Date.UTC(2026, 9, 14 + Math.floor(i / 10), 15, i % 10)).toISOString()));
+    expect((await callLog(store)).recent).toHaveLength(40);
+  });
+});
