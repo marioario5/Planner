@@ -23,6 +23,8 @@ const SHARE_ON = 0.6; // a block counts as browsing/lecture when at least this m
 const SILENCE_SHARE = 0.1; // ...and as silence when no more than this ran under either
 const NOTES_KEY = 'music_notes'; // kept in the same small key/value store the framework uses, so no migration is needed
 const MAX_NOTES = 100;
+/** How far back the music tools can look: effectively unlimited (everything is kept; nothing is deleted after a while). */
+const MAX_DAYS = 36500;
 const NOTE_MAX_CHARS = 300;
 
 export const MUSIC_INSTRUCTIONS =
@@ -178,32 +180,32 @@ const TOOLS = [
     name: 'get_music_sessions',
     description:
       'The stretches of YouTube mode he switched on with the printer button (date, start, end, minutes, `mode`: browsing or lecture). `open: true` means it is on now or he forgot to switch it off. ' +
-      'Optional `days` (default 14, max 90) looks back from today.',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 90 } } },
+      'Optional `days` (default 14; there is no practical upper limit, so ask for as many days as you need, even years) looks back from today.',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: MAX_DAYS } } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'get_watch_log',
     description:
       'The YouTube videos he actually watched, reported by the Firefox extension: total minutes, minutes per mode (lecture or browsing, a guess from the title and channel), his top channels, the hours he starts watching, and the 40 most recent videos with title and channel. ' +
-      'It only counts a video once 30 seconds have played. Use it to see what he likes to watch and when; it says nothing about why. Optional `days` (default 14, max 90).',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 90 } } },
+      'It only counts a video once 30 seconds have played. Use it to see what he likes to watch and when; it says nothing about why. Optional `days` (default 14; there is no practical upper limit, so ask for as many days as you need, even years).',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: MAX_DAYS } } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'get_music_stats',
     description:
       'How his work blocks went in silence, with YouTube browsing on, and with a YouTube lecture on: per mode (and per subject where there are enough blocks) the median real time as a share of planned, ' +
-      'median lateness, median start delay, plus whole days with lots of YouTube versus quiet days. It is an association, not proof. Optional `days` (default 28, max 90).',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 7, maximum: 90 } } },
+      'median lateness, median start delay, plus whole days with lots of YouTube versus quiet days. It is an association, not proof. Optional `days` (default 28; there is no practical upper limit, so ask for as many days as you need, even years).',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 7, maximum: MAX_DAYS } } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'get_music_notes',
     description:
-      'Short notes he left about particular days, mostly why YouTube was on or off (for example "Eagles game on MNF, so YouTube was on all evening"). Each has a date, text and id. Optional `days` (default 28, max 90) looks back from today. ' +
+      'Short notes he left about particular days, mostly why YouTube was on or off (for example "Eagles game on MNF, so YouTube was on all evening"). Each has a date, text and id. Optional `days` (default 28; there is no practical upper limit, so ask for as many days as you need, even years) looks back from today. ' +
       'get_music_sessions and get_music_stats also carry the notes for the days they cover.',
-    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 90 } } },
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: MAX_DAYS } } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -327,8 +329,8 @@ export async function setNotes(args: Json, ctx: McpContext, today: string): Prom
 
 function parseDays(value: unknown, fallback: number, min: number): number {
   if (value === undefined || value === null) return fallback;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > 90) {
-    throw new ValidationError(`days must be a whole number from ${min} to 90`);
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > MAX_DAYS) {
+    throw new ValidationError(`days must be a whole number from ${min} to ${MAX_DAYS}`);
   }
   return value;
 }

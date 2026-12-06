@@ -171,3 +171,18 @@ describe('pauses inside a session', () => {
     expect(spans.map((x) => x.id)).toEqual(['a', 'b', 'c', 'w1']);
   });
 });
+
+describe('the music tools have no practical limit on how far back they look', () => {
+  it('accepts years of days for the watch log, sessions, stats and notes', async () => {
+    const store = new MemoryTaskStore();
+    await put(store, 'w1', video());
+    for (const [name, days] of [['get_watch_log', 1000], ['get_music_sessions', 2000], ['get_music_stats', 3000], ['get_music_notes', 4000]] as const) {
+      const res = await handleRequest(
+        new Request('https://x/music/mcp', { method: 'POST', headers: music, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { days } } }) }),
+        env, store, now,
+      );
+      const result = ((await res.json()) as any).result;
+      expect(result.isError, name).not.toBe(true);
+    }
+  });
+});
