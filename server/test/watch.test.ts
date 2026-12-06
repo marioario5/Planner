@@ -110,6 +110,17 @@ describe('PUT /api/watch/:id keeps YouTube mode on by itself', () => {
     expect(store.music.find((s) => s.id === cur.id)).toMatchObject({ startedAt: '2026-10-21T02:55:00.000Z', endedAt: null });
   });
 
+  it('the closing report that repeats the last row leaves it in its session instead of opening a one-row session', async () => {
+    const store = new MemoryTaskStore();
+    const last = { started: '2026-10-21T02:10:00Z', ended: '2026-10-21T02:20:00Z', watched: 600 };
+    await put(store, 'w1', video({ ...last, ended: '2026-10-21T02:15:00Z', watched: 300 })); // reported while it played
+    await put(store, 'w1', video({ ...last, final: true })); // 40 quiet minutes later: the extension says it is over
+    expect(store.music.filter((s) => s.id.startsWith('yt-'))).toHaveLength(1);
+    expect(store.music[0]).toMatchObject({ id: 'yt-1', endedAt: '2026-10-21T02:15:00.000Z' });
+    expect(store.watches).toHaveLength(1);
+    expect(store.watches[0]).toMatchObject({ sessionId: 'yt-1', watchedS: 600 });
+  });
+
   it('the extension\'s session id is only a hint: reports join the session that is open', async () => {
     const store = new MemoryTaskStore();
     await put(store, 'w1', video({ session: 'yt-1' }));

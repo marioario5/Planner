@@ -65,6 +65,17 @@ export async function putWatch(store: TaskStore, id: string, body: unknown, nowM
   const manual = recent.find((s) => s.endedAt === null && !s.id.startsWith(AUTO_PREFIX));
   const openAuto = [...recent].reverse().find((s) => s.endedAt === null && s.id.startsWith(AUTO_PREFIX));
 
+  // The closing report the extension sends after 15 quiet minutes repeats its last row. That row already belongs to a session
+  // (which has just been closed above), so it stays there; it must not open a new one-row session of its own.
+  if (final) {
+    const earlier = (await store.listWatch(new Date(Date.parse(record.startedAt) - 1000).toISOString())).find((w) => w.id === id);
+    if (earlier && recent.some((s) => s.id === earlier.sessionId && s.endedAt !== null)) {
+      const kept: WatchRecord = { ...record, sessionId: earlier.sessionId, mode };
+      await store.saveWatch(kept);
+      return { ...kept, final };
+    }
+  }
+
   // The server owns which session a report belongs to (the extension's id is only a hint): the one still open, else a new one.
   // A closed session is never reopened, so a report that names one starts a new session instead of playing on with the light off.
   let sessionId = record.sessionId;
