@@ -31,6 +31,10 @@ const insert = (template, token, value) => {
   return template.replace(token, () => value);
 };
 
+/** The pixel font ships inside the page (Press Start 2P, SIL Open Font License), so nothing is fetched from Google. */
+const fontFace = () =>
+  `<style>@font-face{font-family:"Press Start 2P";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${readFileSync(join(here, 'src', 'press-start-2p.woff2')).toString('base64')}) format("woff2")}</style>`;
+
 export function validateConfig({ url, token, password }) {
   const problems = [];
   let u = null;
@@ -75,6 +79,7 @@ export async function buildSite({ url, token, password }) {
   let appHtml = read('src/app.html');
   const icon = iconLinks();
   appHtml = insert(appHtml, '__ICON__', icon);
+  appHtml = insert(appHtml, '__FONT__', fontFace());
   appHtml = insert(appHtml, '__CFG__', cfg);
   appHtml = insert(appHtml, '__VERSES__', JSON.stringify(verses).replace(/</g, '\\u003c'));
   appHtml = insert(appHtml, '__APP_JS__', appJs);
@@ -86,6 +91,7 @@ export async function buildSite({ url, token, password }) {
   const unlockJs = withoutLineComments(asScript(read('src/crypto.mjs'), 'crypto.mjs'));
   let html = read('src/shell.html');
   html = insert(html, '__ICON__', icon);
+  html = insert(html, '__FONT__', fontFace());
   html = insert(html, '__UNLOCK_JS__', unlockJs);
   html = insert(html, '__PRINTER_JS__', printer);
   html = insert(html, '__BLOB__', blob);

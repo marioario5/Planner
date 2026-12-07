@@ -376,6 +376,16 @@ describe('site: the build and the locked page', () => {
   let built;
   const getBuilt = async () => (built ??= await buildSite({ url: URL_, token: TOKEN, password: PASSWORD }));
 
+  it('carries the pixel font inside both pages instead of fetching it from Google', async () => {
+    const { html, appHtml } = await getBuilt();
+    for (const page of [html, appHtml]) {
+      expect(page).toContain('@font-face{font-family:"Press Start 2P"');
+      expect(page).toContain('data:font/woff2;base64,');
+      expect(page).not.toContain('fonts.googleapis.com');
+      expect(page).not.toContain('fonts.gstatic.com');
+    }
+  });
+
   it('refuses bad settings', () => {
     expect(validateConfig({ url: 'not a url', token: TOKEN, password: PASSWORD })).toHaveLength(1);
     expect(validateConfig({ url: 'http://planner.example', token: TOKEN, password: PASSWORD })[0]).toContain('https://');
