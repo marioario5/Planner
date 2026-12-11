@@ -138,7 +138,7 @@ describe('mcp protocol', () => {
     expect(await res.text()).toBe('');
   });
 
-  it('lists the twenty-five tools with schemas', async () => {
+  it('lists the twenty-seven tools with schemas', async () => {
     const { body } = await rpc('tools/list');
     expect(body.result.tools.map((t: any) => t.name)).toEqual([
       'set_daily_plan',
@@ -159,6 +159,8 @@ describe('mcp protocol', () => {
       'get_framework',
       'set_commitments',
       'defer_commitment',
+      'get_colleges',
+      'set_colleges',
       'get_user_notes',
       'set_user_notes',
       'set_featured_notes',

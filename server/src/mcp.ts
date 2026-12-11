@@ -56,6 +56,7 @@ import {
   type TaskStore,
 } from './tasks';
 import { carriedKept } from './kept';
+import { COLLEGES_KEY, MAX_SCHOOLS, MAX_STEPS, SCHOOL_STATUSES, applySchools, collegesCheck, parseSchools, viewColleges } from './colleges';
 
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'cozy-planner', version: '1.0.0' };
@@ -479,6 +480,61 @@ const TOOLS = [
         his_words: { type: 'string', maxLength: 200, description: 'What he said when he asked for this deferral, quoted. Only when he really asked.' },
       },
       required: ['id', 'until'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_colleges',
+    description:
+      'THE COLLEGE TRACKER: every school he is applying to, each with its deadline and the steps that have to be done. ' +
+      'Deadlines here are hard facts he gave, kept outside the notes and the framework so none can slip out of sight. READ IT EVERY RUN. ' +
+      '`flagged` are steps that are overdue or due within a week: each needs a block in today\'s plan (name the school in the block title) or a stated reason in Warnings. ' +
+      '`upcoming` are due within three weeks. `info` steps are dates to know (decisions, reply deadlines), not tasks.',
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Also include schools that are admitted, declined or dropped.' } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'set_colleges',
+    description:
+      `Add or change schools in the college tracker (at most ${MAX_SCHOOLS} schools, ${MAX_STEPS} steps each). A new school needs an id (a slug like "stanford") and a name. ` +
+      'An existing id takes partial updates; its steps are added or updated by step id, and `remove_steps` deletes some. A step is { id, text, due (YYYY-MM-DD or null), done, info }. ' +
+      'Mark a step `done` only when HE says it is done (or the School Tasks doc shows it). Set a school\'s status to submitted, admitted, declined or dropped as it changes; ' +
+      'only applying and submitted schools are flagged. Use `info: true` for decisions and reply deadlines (dates to know, never flagged).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        schools: {
+          type: 'array',
+          maxItems: MAX_SCHOOLS,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$' },
+              name: { type: 'string', maxLength: 60 },
+              status: { type: 'string', enum: [...SCHOOL_STATUSES] },
+              note: { type: ['string', 'null'], maxLength: 300 },
+              steps: {
+                type: 'array',
+                maxItems: MAX_STEPS,
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$' },
+                    text: { type: 'string', maxLength: 160 },
+                    due: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+                    done: { type: 'boolean' },
+                    info: { type: 'boolean', description: 'A date to know, not something he must do.' },
+                  },
+                  required: ['id'],
+                },
+              },
+              remove_steps: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['id'],
+          },
+        },
+      },
+      required: ['schools'],
     },
     annotations: { destructiveHint: false, idempotentHint: true },
   },
@@ -1373,6 +1429,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       await reconcile(store, all, ctx.sync); // a lesson already ticked on the site arrives ticked
       const published = summarize(date, plan, all.filter((t) => t.plan === plan), timeZone);
       const check = await frameworkCheck(ctx, date, all);
+      const colleges = date === plannerToday(timeZone, now) ? collegesCheck(parseSchools(await store.getMeta(COLLEGES_KEY)), date, all.filter((t) => t.plan === plan).map((t) => t.title)) : null;
       const orders = (await loadDirectives(store)).orders;
       const dayType = await dayTypeFor(ctx, date, all.filter((t) => t.plan === plan), orders);
       const planDirectives = date >= plannerToday(timeZone, now) && parsed.length > 0 ? checkDirectives(date, all.filter((t) => t.plan === plan), orders) : null; // clearing a plan is not a plan
@@ -1381,6 +1438,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
         ...published,
         ...(kept ? { kept, kept_note: 'These are his own checklist items. They stay in the plan and are not part of what you sent, so total = tasks you sent + kept.' } : {}),
         ...(check ? { framework_check: check } : {}),
+        ...(colleges ? { colleges_check: colleges } : {}),
         ...(dayType ? { day_type_check: dayType } : {}),
         ...(planDirectives && planDirectives.broken.length
           ? { directive_check: { ...planDirectives, rule: 'These standing orders are decided facts. Fix the plan so none is broken and publish it again, unless his notes for this day override one; then say so in one line.' } }
@@ -1511,6 +1569,14 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       return setCommitments(args, ctx);
     case 'defer_commitment':
       return deferCommitment(args, ctx);
+    case 'get_colleges':
+      return viewColleges(parseSchools(await store.getMeta(COLLEGES_KEY)), plannerToday(timeZone, now), args.all === true);
+    case 'set_colleges': {
+      const next = applySchools(parseSchools(await store.getMeta(COLLEGES_KEY)), args.schools);
+      await store.setMeta(COLLEGES_KEY, JSON.stringify(next));
+      const view = viewColleges(next, plannerToday(timeZone, now), false);
+      return { saved: Array.isArray(args.schools) ? args.schools.length : 0, schools: next.length, flagged: view.flagged };
+    }
     case 'get_user_notes':
       return viewUserNotes(await store.listUserNotes(), plannerToday(timeZone, now), args.all === true, parseFeatured(await store.getMeta(FEATURED_KEY)));
     case 'set_featured_notes': {
