@@ -140,7 +140,7 @@ export function capFromOrders(orders: Order[], date: string): number | null {
 }
 
 const isWork = (t: Task) => t.tag !== 'other';
-/** Never cut for the cap: Calc 3, SAT and listed assignments (school). */
+/** Never cut for the cap: SAT and listed assignments (school). */
 const REQUIRED_TAGS = new Set(['calculus3', 'sat', 'school']);
 
 /** Checks one plan against the orders that apply to its date and have an automatic check. Reported, never enforced. */
@@ -161,16 +161,16 @@ export function checkDirectives(date: string, planTasks: Task[], orders: Order[]
         break;
       }
       case 'cap_minutes': {
-        // Calc 3, SAT and listed assignments are never cut for the cap, so only the rest can be a broken order; when required work alone is over, it is a note.
+        // SAT and listed assignments are never cut for the cap, so only the rest can be a broken order; when required work alone is over, it is a note.
         const work = planTasks.filter(isWork);
         const total = work.reduce((n, t) => n + (t.minutes ?? 0), 0);
         const required = work.filter((t) => REQUIRED_TAGS.has(t.tag)).reduce((n, t) => n + (t.minutes ?? 0), 0);
         const over = total - c.minutes;
         if (over > 0 && total - required > 0 && over > Math.max(0, required - c.minutes)) {
           const cut = Math.min(over, total - required);
-          fail(`${total} work minutes planned, the cap is ${c.minutes} (over by ${over}); cut at least ${cut} of the work that is not Calc 3, SAT or a listed assignment`);
+          fail(`${total} work minutes planned, the cap is ${c.minutes} (over by ${over}); cut at least ${cut} of the work that is not SAT or a listed assignment`);
         } else if (over > 0) {
-          notes.push(`${o.id}: Calc 3, SAT and listed assignments alone are ${required} minutes against the cap of ${c.minutes}; keep them and say "Over cap by ${over} min because X" in Warnings`);
+          notes.push(`${o.id}: SAT and listed assignments alone are ${required} minutes against the cap of ${c.minutes}; keep them and say "Over cap by ${over} min because X" in Warnings`);
         }
         break;
       }

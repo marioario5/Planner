@@ -73,7 +73,7 @@ const INSTRUCTIONS =
   'get_directives returns the standing orders the weekly review decided: follow them as written, and set_daily_plan reports any a plan breaks (`directive_check`). Only the weekly review calls set_directives.';
 
 const TAG_HELP =
-  'school = general schoolwork; calculus3 = Calculus 3 (homework, studying, quizzes); ' +
+  'school = general schoolwork; calculus3 = retired (the class is over; do not use); ' +
   'sat = SAT prep; pcb = PCB design, assembly and debugging; creative = creative practice he chooses to do, such as photography or playing bass; college = college applications, essays, recommenders and other admissions work; other = anything else that fits no subject (dinner, errands, admin). ' +
   "Defaults to school if omitted.";
 
@@ -248,8 +248,8 @@ const TOOLS = [
     name: 'get_site_progress',
     description:
       "His progress site's exact check-off state, read straight from the site's database (not a summary): `tasks` are the site's task rows " +
-      '(id, done, when it was last changed), `calc3_rest` are the Calc 3 rest-day slot numbers, and `cal` are his calendar items with dates and whether they are checked. ' +
-      'Use it as the source of truth for Calc 3 (it replaces fetching the site data by URL). An item is done if it is checked as a task or as a calendar item with the same wording. ' +
+      '(id, done, when it was last changed), `calc3_rest` are retired rest-day slot numbers, and `cal` are his calendar items with dates and whether they are checked. ' +
+      'Use it as the source of truth for what he has checked off (it replaces fetching the site data by URL). An item is done if it is checked as a task or as a calendar item with the same wording. ' +
       'Optional `prefix` keeps only task ids starting with it (default "calc3-"; pass "" for every task) and `cal_from` / `cal_to` (YYYY-MM-DD) bound the calendar items (default today to 45 days ahead).',
     inputSchema: {
       type: 'object',
@@ -378,7 +378,7 @@ const TOOLS = [
   {
     name: 'set_experiments',
     description:
-      'Start, update or close experiments: one deliberate change to how his days are planned (for example "Calc 3 at 8pm instead of 4pm"), ' +
+      'Start, update or close experiments: one deliberate change to how his days are planned (for example "SAT at 8pm instead of 4pm"), ' +
       'with the number it should move. The server compares the finished days before the start date with the days after, and get_habits ' +
       'shows that under `experiments`, so a later run can see whether it helped. Change one thing at a time (at most 3 running). ' +
       'New experiments need an id (a short slug), a title, the change, and a measure: done_pct (share of blocks done on their day), ' +
@@ -450,7 +450,7 @@ const TOOLS = [
               status: { type: 'string', enum: [...COMMITMENT_STATUSES] },
               note: { type: ['string', 'null'], maxLength: 300, description: 'Your reasoning and assumptions.' },
               protected: { type: 'boolean', description: 'true = the planner may never defer it and must give it a small floor block while it is at risk. Anyone can turn it on; turning it off needs his_words.' },
-              daily: { type: 'boolean', description: 'true = needs a block in every plan and can never be deferred, even on his word (Calc 3). Implies protected. Turning it off needs his_words.' },
+              daily: { type: 'boolean', description: 'true = needs a block in every plan and can never be deferred, even on his word. Implies protected. Turning it off needs his_words.' },
               his_words: { type: 'string', maxLength: 200, description: 'Only with protected: false or daily: false: what he said when he asked for it.' },
             },
             required: ['id'],
