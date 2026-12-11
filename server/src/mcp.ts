@@ -524,6 +524,7 @@ const TOOLS = [
                     due: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
                     done: { type: 'boolean' },
                     info: { type: 'boolean', description: 'A date to know, not something he must do.' },
+                    lead: { type: ['integer', 'null'], minimum: 1, maximum: 90, description: 'Days before the due date it starts being flagged (default 7); use more for a big step.' },
                   },
                   required: ['id'],
                 },

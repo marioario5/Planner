@@ -79,4 +79,12 @@ describe('the college tracker', () => {
     await tool('set_colleges', { schools: [{ id: 'osu', name: 'Ohio State', steps: [{ id: 'scores', text: 'Order SAT scores sent', due: '2026-12-08' }] }] });
     expect((await tool('get_colleges', {})).data.flagged[0]).toMatchObject({ school_id: 'osu', days_left: -2 });
   });
+
+  it('a step with a longer lead is flagged earlier than the usual week', async () => {
+    const tool = rpc(new MemoryTaskStore());
+    await tool('set_colleges', { schools: [{ id: 'mit', name: 'MIT', steps: [{ id: 'portfolio', text: 'Maker Portfolio', due: '2027-01-04', lead: 30 }, { id: 'app', text: 'Application', due: '2027-01-04' }] }] });
+    const v = (await tool('get_colleges', {})).data;
+    expect(v.flagged.map((f: any) => f.step_id)).toEqual(['portfolio']); // 25 days out, inside its 30-day lead; the plain application is not yet
+    expect((await tool('set_colleges', { schools: [{ id: 'mit', steps: [{ id: 'portfolio', lead: 0 }] }] })).isError).toBe(true);
+  });
 });

@@ -23,6 +23,8 @@ export interface Step {
   done: boolean;
   /** true = a date he should know (decisions, reply deadlines), not something he has to do; it is never flagged. */
   info: boolean;
+  /** How many days before the due date it starts being flagged (a big step needs more warning than the usual week). */
+  lead?: number;
 }
 
 export interface School {
@@ -97,6 +99,11 @@ export function applySchools(existing: School[], input: unknown): School[] {
           if (typeof sr.info !== 'boolean') throw new ValidationError('info must be true or false');
           step.info = sr.info;
         }
+        if (sr.lead !== undefined) {
+          if (sr.lead === null) delete step.lead;
+          else if (!Number.isInteger(sr.lead) || (sr.lead as number) < 1 || (sr.lead as number) > 90) throw new ValidationError('lead must be a whole number of days from 1 to 90, or null');
+          else step.lead = sr.lead as number;
+        }
         if (!prev) school.steps.push(step);
       }
     }
@@ -133,7 +140,7 @@ export function flaggedSteps(schools: School[], today: string): Flagged[] {
     for (const st of s.steps) {
       if (st.done || st.info || !st.due) continue;
       const left = daysBetween(today, st.due);
-      if (left <= FLAG_DAYS) out.push({ school: s.name, school_id: s.id, step: st.text, step_id: st.id, due: st.due, days_left: left });
+      if (left <= (st.lead ?? FLAG_DAYS)) out.push({ school: s.name, school_id: s.id, step: st.text, step_id: st.id, due: st.due, days_left: left });
     }
   }
   return out.sort((a, b) => a.days_left - b.days_left || a.school.localeCompare(b.school));
@@ -154,7 +161,7 @@ export function viewColleges(schools: School[], today: string, all: boolean) {
     for (const st of s.steps) {
       if (st.done || st.info || !st.due) continue;
       const left = daysBetween(today, st.due);
-      if (left > FLAG_DAYS && left <= UPCOMING_DAYS) upcoming.push({ school: s.name, school_id: s.id, step: st.text, step_id: st.id, due: st.due, days_left: left });
+      if (left > (st.lead ?? FLAG_DAYS) && left <= UPCOMING_DAYS) upcoming.push({ school: s.name, school_id: s.id, step: st.text, step_id: st.id, due: st.due, days_left: left });
     }
   }
   upcoming.sort((a, b) => a.days_left - b.days_left);
@@ -166,7 +173,7 @@ export function viewColleges(schools: School[], today: string, all: boolean) {
     open_steps: s.steps
       .filter((st) => !st.done)
       .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'))
-      .map((st) => ({ id: st.id, text: st.text, due: st.due, ...(st.due ? { days_left: daysBetween(today, st.due) } : {}), ...(st.info ? { info: true } : {}) })),
+      .map((st) => ({ id: st.id, text: st.text, due: st.due, ...(st.due ? { days_left: daysBetween(today, st.due) } : {}), ...(st.info ? { info: true } : {}), ...(st.lead ? { lead: st.lead } : {}) })),
     done_steps: s.steps.filter((st) => st.done).length,
   });
   const shown = schools.filter((s) => all || live(s));
