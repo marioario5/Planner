@@ -252,6 +252,9 @@ export function finishedDays(all: Task[], timeZone: string, from: string, throug
 /** Work blocks: everything except dinner, errands and the nightly wrap-up. */
 const isWork = (t: Task) => t.tag !== 'other';
 
+/** Lateness is judged on required work only: dinner, errands and the wrap-up ('other') and optional fun like photography ('creative') start when he feels like it, so they say nothing about how late he is. */
+const countsForLateness = (t: Task) => t.tag !== 'other' && t.tag !== 'creative';
+
 export function computeHabits(
   all: Task[],
   timeZone: string,
@@ -271,7 +274,7 @@ export function computeHabits(
   for (const day of days) {
     for (const t of day.tasks) {
       const late = day.slotLate.get(t.id);
-      if (late === undefined) continue;
+      if (late === undefined || !countsForLateness(t)) continue;
       lateByTag.set(t.tag, [...(lateByTag.get(t.tag) ?? []), late]);
       lateAll.push(late);
     }
@@ -545,7 +548,7 @@ function sideOf(days: FinishedDay[], tag: Tag | null, timeZone: string, ratings:
     .map((d) => ({ d, tasks: d.tasks.filter((t) => (tag ? t.tag === tag : isWork(t))) }))
     .filter((r) => r.tasks.length > 0);
   const tasks = rows.flatMap((r) => r.tasks);
-  const late = rows.flatMap((r) => r.tasks.map((t) => r.d.slotLate.get(t.id)).filter((n): n is number => n !== undefined));
+  const late = rows.flatMap((r) => r.tasks.filter(countsForLateness).map((t) => r.d.slotLate.get(t.id)).filter((n): n is number => n !== undefined));
   const rates = rows.map((r) => ratings.get(r.d.date)).filter((n): n is number => n !== undefined);
   const doneOnDay = tasks.filter((t) => t.done && !isBackfilled(t, timeZone)).length;
   return {

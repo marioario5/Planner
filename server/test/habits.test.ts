@@ -66,6 +66,17 @@ describe('lateness by subject', () => {
     expect(h.lateness_overall).toMatchObject({ n: 10, median_late_min: 20, avg_late_min: 20, on_time_pct: 50 });
   });
 
+  it('leaves dinner and optional creative blocks out of lateness', () => {
+    const tasks = WEEKDAYS.flatMap((date) => [
+      task({ date, tag: 'sat', start: '16:30', minutes: 30, tick: '17:30' }), // 30 min late
+      task({ date, tag: 'other', start: '19:00', minutes: 30, tick: '20:30' }), // dinner, an hour late
+      task({ date, tag: 'creative', start: '20:00', minutes: 30, tick: '21:40' }), // photography, very late
+    ]);
+    const h = computeHabits(tasks, TZ, TODAY);
+    expect(Object.keys(h.lateness_by_tag)).toEqual(['sat']);
+    expect(h.lateness_overall).toMatchObject({ n: 5, median_late_min: 30 });
+  });
+
   it('refuses to report a tag with too few samples', () => {
     const tasks = [
       ...WEEKDAYS.map((date) => task({ date, tag: 'sat', tick: '16:30' })),
