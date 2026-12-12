@@ -788,19 +788,19 @@ describe('framework: suggestions, deferrals and the publish check', () => {
 
   it('stores rough commitments with the proposing agent\'s reasoning, and merges partial updates', async () => {
     const saved = await propose([
-      { id: 'piq-7', title: 'PIQ 7 draft', due: '2026-10-20', target_minutes: 180, note: 'assumed 3 sessions of ~60 min, outline first' },
-      { id: 'common-app', title: 'Common App essay', due: '2026-11-01', target_minutes: 300 },
+      { id: 'essay-7', title: 'essay 7 draft', due: '2026-10-20', target_minutes: 180, note: 'assumed 3 sessions of ~60 min, outline first' },
+      { id: 'main-essay', title: 'Main essay essay', due: '2026-11-01', target_minutes: 300 },
     ]);
     expect(saved.data).toMatchObject({ saved: 2, open: 2, reviewed_on: null });
-    await propose([{ id: 'piq-7', target_minutes: 240, note: null }]); // partial: title and due stay
+    await propose([{ id: 'essay-7', target_minutes: 240, note: null }]); // partial: title and due stay
     const items = (await framework(true)).all_open;
-    expect(items.find((i: any) => i.id === 'piq-7')).toMatchObject({
-      title: 'PIQ 7 draft', due: '2026-10-20', target_minutes: 240, note: null, proposed_on: '2026-10-01',
+    expect(items.find((i: any) => i.id === 'essay-7')).toMatchObject({
+      title: 'essay 7 draft', due: '2026-10-20', target_minutes: 240, note: null, proposed_on: '2026-10-01',
     });
   });
 
   it('notices in plain words when a suggestion looks like it is slipping, without calling it a violation', async () => {
-    await propose([{ id: 'common-app', title: 'Common App essay', due: '2026-10-15', target_minutes: 300, start: '2026-09-20' }]);
+    await propose([{ id: 'main-essay', title: 'Main essay essay', due: '2026-10-15', target_minutes: 300, start: '2026-09-20' }]);
     const f = await framework();
     expect(f.worth_a_look).toHaveLength(1);
     expect(f.worth_a_look[0].signals.join(' | ')).toContain('on a steady pace about 132 min would be done by now; 0 logged');
@@ -808,14 +808,14 @@ describe('framework: suggestions, deferrals and the publish check', () => {
   });
 
   it('reports a flagged suggestion the plan left out, but never blocks publishing', async () => {
-    await propose([{ id: 'piq-7', title: 'PIQ 7 draft', due: '2026-10-02', target_minutes: 180 }]); // 180 min in 1 day: tight
+    await propose([{ id: 'essay-7', title: 'essay 7 draft', due: '2026-10-02', target_minutes: 180 }]); // 180 min in 1 day: tight
     const left = await tool('set_daily_plan', { tasks: [{ title: 'Calc', minutes: 30, start: '15:30' }] });
     expect(left.isError).toBe(false); // published regardless
-    expect(left.data.framework_check.not_in_todays_plan.map((i: any) => i.id)).toEqual(['piq-7']);
+    expect(left.data.framework_check.not_in_todays_plan.map((i: any) => i.id)).toEqual(['essay-7']);
     expect(left.data.framework_check.hint).toContain('STRONGLY RECOMMENDED');
     expect(left.data.framework_check.hint).toContain("earlier agents' suggestions");
 
-    const covered = await tool('set_daily_plan', { tasks: [{ title: 'PIQ 7 outline', minutes: 45, start: '15:30', commitment: 'piq-7' }] });
+    const covered = await tool('set_daily_plan', { tasks: [{ title: 'essay 7 outline', minutes: 45, start: '15:30', commitment: 'essay-7' }] });
     expect(covered.data.framework_check?.not_in_todays_plan).toBeUndefined();
   });
 
@@ -888,8 +888,8 @@ describe('framework: suggestions, deferrals and the publish check', () => {
   });
 
   it('counts real progress from check-offs on linked tasks', async () => {
-    await propose([{ id: 'piq-7', title: 'PIQ 7 draft', due: '2026-10-20', target_minutes: 180 }]);
-    const plan = await tool('set_daily_plan', { tasks: [{ title: 'PIQ 7 outline', minutes: 45, commitment: 'piq-7' }, { title: 'PIQ 7 write', minutes: 60, commitment: 'piq-7' }] });
+    await propose([{ id: 'essay-7', title: 'essay 7 draft', due: '2026-10-20', target_minutes: 180 }]);
+    const plan = await tool('set_daily_plan', { tasks: [{ title: 'essay 7 outline', minutes: 45, commitment: 'essay-7' }, { title: 'essay 7 write', minutes: 60, commitment: 'essay-7' }] });
     await tool('update_task', { id: plan.data.tasks[0].id, done: true });
     const item = (await framework(true)).all_open[0];
     expect(item).toMatchObject({ done_minutes: 45, remaining_minutes: 135 });
@@ -1216,22 +1216,22 @@ describe('backfilled ticks and reported finish times', () => {
 
 describe('day info (headline + sections)', () => {
   const sections = [
-    { title: 'Warnings', body: '- SAT date mismatch\n- Dr Dish still blocked', front: true },
+    { title: 'Warnings', body: '- SAT date mismatch\n- Project A still blocked', front: true },
     { title: 'Pre-start', body: '- phone away\n- water', front: true },
-    { title: 'Next PCB work', body: 'Sun: Dr Dish bench session' },
+    { title: 'Next PCB work', body: 'Sun: Project A bench session' },
   ];
 
   it('publishes info and the app sees it next to the tasks', async () => {
     await tool('set_daily_plan', { tasks: [{ title: 'Calc 3', start: '15:30' }] });
-    const set = await tool('set_day_info', { headline: 'Finish PLTW, then SAT practice', sections });
+    const set = await tool('set_day_info', { headline: 'Finish Class E, then SAT practice', sections });
     expect(set.data.date).toBe('2026-10-01');
     expect(set.data.sections).toEqual([{ title: 'Warnings' }, { title: 'Pre-start' }, { title: 'Next PCB work' }]);
 
     const rest = (await (await call('/api/tasks')).json()) as any;
-    expect(rest.headline).toBe('Finish PLTW, then SAT practice');
+    expect(rest.headline).toBe('Finish Class E, then SAT practice');
     expect(rest.sections).toHaveLength(3);
     // `front` from older callers is accepted but dropped: every section is a button now.
-    expect(rest.sections[0]).toEqual({ title: 'Warnings', body: '- SAT date mismatch\n- Dr Dish still blocked' });
+    expect(rest.sections[0]).toEqual({ title: 'Warnings', body: '- SAT date mismatch\n- Project A still blocked' });
     expect(rest.sections.map((s: any) => s.front)).toEqual([undefined, undefined, undefined]);
     expect(rest.tasks).toHaveLength(1);
   });

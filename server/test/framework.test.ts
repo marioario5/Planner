@@ -36,7 +36,7 @@ describe('framing', () => {
   });
 
   it('carries the proposing agent\'s reasoning and date with each item', () => {
-    const f = fw([c({ id: 'piq-7', due: '2026-10-20', note: 'assumed 3 sessions of ~60 min, outline first' })], [], '2026-10-08', true);
+    const f = fw([c({ id: 'essay-7', due: '2026-10-20', note: 'assumed 3 sessions of ~60 min, outline first' })], [], '2026-10-08', true);
     expect(f.all_open![0]).toMatchObject({ proposed_on: '2026-10-01', note: 'assumed 3 sessions of ~60 min, outline first' });
   });
 });
@@ -49,8 +49,8 @@ describe('signals', () => {
   });
 
   it('says when nothing has been worked on and the due date is within a month', () => {
-    const f = fw([c({ id: 'common-app', due: '2026-10-26', targetMinutes: 240 })]);
-    expect(signalsOf(f, 'common-app')).toContain('no work logged yet and it is due in 16 days');
+    const f = fw([c({ id: 'main-essay', due: '2026-10-26', targetMinutes: 240 })]);
+    expect(signalsOf(f, 'main-essay')).toContain('no work logged yet and it is due in 16 days');
   });
 
   it('does not nag about something brand new or far away', () => {

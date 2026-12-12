@@ -70,7 +70,7 @@ export function applySchools(existing: School[], input: unknown): School[] {
   for (const raw of input) {
     if (typeof raw !== 'object' || raw === null) throw new ValidationError('each school must be an object with an id');
     const r = raw as Record<string, unknown>;
-    if (typeof r.id !== 'string' || !SLUG.test(r.id)) throw new ValidationError('school id must be a short slug like "stanford"');
+    if (typeof r.id !== 'string' || !SLUG.test(r.id)) throw new ValidationError('school id must be a short slug like "school-b"');
     const old = byId.get(r.id);
     if (!old && (typeof r.name !== 'string' || r.name.trim() === '')) throw new ValidationError(`new school "${r.id}" needs a name`);
     const school: School = old ?? { id: r.id, name: '', status: 'applying', note: null, steps: [] };

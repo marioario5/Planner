@@ -21,21 +21,21 @@ describe('lateness with order swaps taken out', () => {
   });
 
   it('two neighbouring blocks done the other way round are each judged against the other slot', () => {
-    // planned Calc 12:20-13:25, then PIQ 13:35-14:25; he did PIQ first (13:30) and Calc after (14:35)
+    // planned Calc 12:20-13:25, then essay 13:35-14:25; he did essay first (13:30) and Calc after (14:35)
     const calc = task('calc', '12:20', 65, '14:35');
-    const piq = task('piq', '13:35', 50, '13:30');
-    expect(lateMinutes(piq, TZ)).toBe(-55); // by its own plan it looks very early...
+    const essay = task('essay', '13:35', 50, '13:30');
+    expect(lateMinutes(essay, TZ)).toBe(-55); // by its own plan it looks very early...
     expect(lateMinutes(calc, TZ)).toBe(70); // ...and Calc very late
-    const m = slotLateness([calc, piq], TZ);
-    expect(m.get('piq')).toBe(5); // 13:30 vs Calc's end 13:25
-    expect(m.get('calc')).toBe(10); // 14:35 vs PIQ's end 14:25
+    const m = slotLateness([calc, essay], TZ);
+    expect(m.get('essay')).toBe(5); // 13:30 vs Calc's end 13:25
+    expect(m.get('calc')).toBe(10); // 14:35 vs essay's end 14:25
   });
 
   it('being genuinely behind still shows as behind after a swap', () => {
     const calc = task('calc', '12:20', 65, '16:00');
-    const piq = task('piq', '13:35', 50, '15:00');
-    const m = slotLateness([calc, piq], TZ);
-    expect(m.get('piq')).toBe(95); // 15:00 vs 13:25
+    const essay = task('essay', '13:35', 50, '15:00');
+    const m = slotLateness([calc, essay], TZ);
+    expect(m.get('essay')).toBe(95); // 15:00 vs 13:25
     expect(m.get('calc')).toBe(95); // 16:00 vs 14:25
   });
 
@@ -55,7 +55,7 @@ describe('lateness with order swaps taken out', () => {
   });
 
   it('the day summary uses it, and says so', () => {
-    const timing = dayTiming([task('calc', '12:20', 65, '14:35'), task('piq', '13:35', 50, '13:30')], TZ)!;
+    const timing = dayTiming([task('calc', '12:20', 65, '14:35'), task('essay', '13:35', 50, '13:30')], TZ)!;
     expect(timing.avg_late_min).toBe(8); // (5 + 10) / 2 rounded
     expect(timing.max_late_min).toBe(10);
     expect(timing.note).toContain('swapping them is not counted as lateness');

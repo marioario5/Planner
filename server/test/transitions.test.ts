@@ -35,7 +35,7 @@ const days = [
   day('2026-10-05', [
     { title: 'Homework', tag: 'school', start: '15:30', began: '15:30', tick: '16:00' },
     { title: 'Calc 3: 6.2 learn', tag: 'calculus3', start: '16:00', began: '17:00', tick: '18:00' },
-    { title: 'Subwoofer', tag: 'pcb', start: '18:30', began: '18:35', tick: '19:30' },
+    { title: 'Side project', tag: 'pcb', start: '18:30', began: '18:35', tick: '19:30' },
   ]),
   day('2026-10-06', [
     { title: 'Homework', tag: 'school', start: '15:30', began: '15:40', tick: '16:10' },

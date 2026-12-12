@@ -541,7 +541,7 @@ class _HomeworkFormPageState extends State<HomeworkFormPage> {
               _label('WHAT IS IT?'),
               TextField(key: const Key('hw-title'), controller: _title, maxLength: 120, style: px(7, cInk, height: 1.6), decoration: _field('Chapter 5 packet').copyWith(counterText: '')),
               _label('CLASS'),
-              TextField(key: const Key('hw-subject'), controller: _subject, maxLength: 40, style: px(7, cInk, height: 1.6), decoration: _field('AP Chem').copyWith(counterText: '')),
+              TextField(key: const Key('hw-subject'), controller: _subject, maxLength: 40, style: px(7, cInk, height: 1.6), decoration: _field('Class A').copyWith(counterText: '')),
               if (subjects.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, runSpacing: 8, children: [

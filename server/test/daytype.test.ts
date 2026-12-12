@@ -55,9 +55,9 @@ describe('set_daily_plan reports it', () => {
   };
 
   it('flags college work on Monday but not on Saturday', async () => {
-    const monday = await publish('2026-10-26', [{ title: 'Common App pass', tag: 'college', minutes: 45 }]);
-    expect(monday.day_type_check.college_on_a_normal_day[0]).toMatchObject({ title: 'Common App pass', too_long: true });
-    const saturday = await publish('2026-10-31', [{ title: 'Common App pass', tag: 'college', minutes: 45 }]);
+    const monday = await publish('2026-10-26', [{ title: 'Main essay pass', tag: 'college', minutes: 45 }]);
+    expect(monday.day_type_check.college_on_a_normal_day[0]).toMatchObject({ title: 'Main essay pass', too_long: true });
+    const saturday = await publish('2026-10-31', [{ title: 'Main essay pass', tag: 'college', minutes: 45 }]);
     expect(saturday.day_type_check).toBeUndefined();
   });
 });

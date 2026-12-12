@@ -98,7 +98,7 @@ against the habit statistics. The date-specific part of what he writes (what hap
 Every run starts fresh, so something has to carry over, or a big task with a far deadline (the college applications) can
 sit untouched until the last days without anyone choosing that. The framework is a short list of **commitments**: at most
 25 open items, each a slug id, a title, a due date, a rough size in minutes and a short `note` with the proposing agent's
-reasoning. Tasks can link to one with `commitment: "piq-7"`, so the server counts real progress from his check-offs.
+reasoning. Tasks can link to one with `commitment: "essay-7"`, so the server counts real progress from his check-offs.
 
 **They are suggestions, not instructions.** An earlier run wrote each one with less information than the current run has.
 The current planner is free to follow, resize, split, defer or drop any of them, and to disagree with the whole thing

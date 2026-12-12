@@ -503,7 +503,7 @@ const TOOLS = [
   {
     name: 'set_colleges',
     description:
-      `Add or change schools in the college tracker (at most ${MAX_SCHOOLS} schools, ${MAX_STEPS} steps each). A new school needs an id (a slug like "stanford") and a name. ` +
+      `Add or change schools in the college tracker (at most ${MAX_SCHOOLS} schools, ${MAX_STEPS} steps each). A new school needs an id (a slug like "school-b") and a name. ` +
       'An existing id takes partial updates; its steps are added or updated by step id, and `remove_steps` deletes some. A step is { id, text, due (YYYY-MM-DD or null), done, info }. ' +
       'Mark a step `done` only when HE says it is done (or the assignments list shows it). Set a school\'s status to submitted, admitted, declined or dropped as it changes; ' +
       'only applying and submitted schools are flagged. Use `info: true` for decisions and reply deadlines (dates to know, never flagged).',

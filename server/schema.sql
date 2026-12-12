@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS habit_notes (
 );
 
 CREATE TABLE IF NOT EXISTS commitments (
-  id             TEXT PRIMARY KEY,           -- short slug, e.g. piq-7
+  id             TEXT PRIMARY KEY,           -- short slug, e.g. essay-7
   title          TEXT NOT NULL,
   due            TEXT,                       -- YYYY-MM-DD
   start_date     TEXT,

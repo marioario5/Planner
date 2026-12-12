@@ -57,7 +57,7 @@ describe('assignments: sections and the strip', () => {
   });
 
   it('gives a class the same colour every time, and lists classes by use', () => {
-    expect(hwSubjectColor('AP Chem')).toBe(hwSubjectColor(' ap chem '));
+    expect(hwSubjectColor('Class A')).toBe(hwSubjectColor(' class a '));
     expect(hwSubjectColor('')).toBe('#A39A8B');
     expect(hwSubjects([item('a', null, { subject: 'Stats' }), item('b', null, { subject: 'Chem' }), item('c', null, { subject: 'Stats' }), item('d', null)])).toEqual(['Stats', 'Chem']);
   });
@@ -70,10 +70,10 @@ describe('assignments: sections and the strip', () => {
 });
 
 describe('assignments: the form', () => {
-  const good = { title: ' Packet ', subject: ' AP Chem ', due: '2026-12-14', minutesText: '1h 20m', split: 5, note: '' };
+  const good = { title: ' Packet ', subject: ' Class A ', due: '2026-12-14', minutesText: '1h 20m', split: 5, note: '' };
 
   it('turns a good form into what the server takes', () => {
-    expect(hwValidate(good).value).toEqual({ title: 'Packet', subject: 'AP Chem', due: '2026-12-14', minutes: 80, split: 5, note: null });
+    expect(hwValidate(good).value).toEqual({ title: 'Packet', subject: 'Class A', due: '2026-12-14', minutes: 80, split: 5, note: null });
     expect(hwValidate({ title: 'x' }).value).toEqual({ title: 'x', subject: null, due: null, minutes: null, split: null, note: null });
   });
 

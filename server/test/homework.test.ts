@@ -23,7 +23,7 @@ const api = (store: MemoryTaskStore) => async (method: string, path: string, bod
   return { status: res.status, body: (await res.json()) as any };
 };
 
-const item = (id: string, title: string, due: string | null, extra: object = {}) => ({ id, title, subject: 'AP Chem', due, minutes: 80, split: 5, ...extra });
+const item = (id: string, title: string, due: string | null, extra: object = {}) => ({ id, title, subject: 'Class A', due, minutes: 80, split: 5, ...extra });
 
 describe('the assignments list', () => {
   it('starts empty; a new item needs a title; bad dates and numbers are refused', async () => {
@@ -60,7 +60,7 @@ describe('the assignments list', () => {
 
   it('REST: create, update, tick, note and delete, as the screens use it', async () => {
     const call = api(new MemoryTaskStore());
-    expect((await call('PUT', '/api/homework/hw-1', { title: 'Packet', subject: 'AP Chem', due: '2026-12-14', minutes: 80, split: 5 })).body.open).toHaveLength(1);
+    expect((await call('PUT', '/api/homework/hw-1', { title: 'Packet', subject: 'Class A', due: '2026-12-14', minutes: 80, split: 5 })).body.open).toHaveLength(1);
     expect((await call('PUT', '/api/homework/hw-1', { minutes: 60, note: 'ch 5' })).body.open[0]).toMatchObject({ minutes: 60, note: 'ch 5', title: 'Packet' });
     expect((await call('PUT', '/api/homework/hw-1', { done: true })).body.recently_done).toHaveLength(1);
     expect((await call('PUT', '/api/homework-note', { text: 'tired this week' })).body.note_for_planner).toBe('tired this week');
@@ -77,7 +77,7 @@ describe('the assignments list', () => {
     const task = (title: string) => ({ title, start: '17:00', duration_minutes: 30, tag: 'school' });
     const bare = (await tool('set_daily_plan', { tasks: [task('Dinner')] })).data;
     expect(bare.homework_check.missing.map((m: any) => m.id)).toEqual(['a']); // the essay is nine days away
-    expect((await tool('set_daily_plan', { tasks: [task('AP Chem packet')] })).data.homework_check).toBeUndefined(); // class name matches
+    expect((await tool('set_daily_plan', { tasks: [task('Class A packet')] })).data.homework_check).toBeUndefined(); // class name matches
     expect((await tool('set_daily_plan', { tasks: [task('Finish the packet')] })).data.homework_check).toBeUndefined(); // title matches
   });
 

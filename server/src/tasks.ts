@@ -12,7 +12,7 @@ export interface Task {
   id: string;
   date: string; // planner day, YYYY-MM-DD
   plan: Plan;
-  /** The framework commitment this task works on (e.g. "piq-7"), or null. */
+  /** The framework commitment this task works on (e.g. "essay-7"), or null. */
   commitmentId: string | null;
   title: string;
   tag: Tag;
@@ -384,7 +384,7 @@ export function parseUserNoteId(value: unknown): string {
 
 export function parseCommitmentId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) {
-    throw new ValidationError('commitment id must be a short slug like "piq-7": lowercase letters, digits and hyphens');
+    throw new ValidationError('commitment id must be a short slug like "essay-7": lowercase letters, digits and hyphens');
   }
   return value;
 }

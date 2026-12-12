@@ -24,7 +24,7 @@ import {
 } from '../../site/src/logic.mjs';
 
 const task = (over = {}) =>
-  normalizeTask({ id: 't1', plan: 'A', title: 'PIQ 6', tag: 'college', start: '13:35', minutes: 50, done: false, ...over });
+  normalizeTask({ id: 't1', plan: 'A', title: 'essay 6', tag: 'college', start: '13:35', minutes: 50, done: false, ...over });
 const START = '2026-10-10T19:00:00.000Z';
 const at = (min) => new Date(Date.parse(START) + min * 60_000).toISOString();
 const running = () => pressStart(task(), START);

@@ -42,20 +42,20 @@ describe('when a deferral is refused', () => {
 
 describe('the slipping list', () => {
   const log: FrameworkLogEntry[] = [
-    { onDate: '2026-10-17', commitmentId: 'piqs', action: 'defer', detail: 'until 2026-10-19: Sat is full (his words: "ok")' },
-    { onDate: '2026-10-15', commitmentId: 'piqs', action: 'defer', detail: 'until 2026-10-17: Oct 15 is busy' },
+    { onDate: '2026-10-17', commitmentId: 'essays', action: 'defer', detail: 'until 2026-10-19: Sat is full (his words: "ok")' },
+    { onDate: '2026-10-15', commitmentId: 'essays', action: 'defer', detail: 'until 2026-10-17: Oct 15 is busy' },
   ];
   it('counts deferrals and strips the date and his words from the reason', () => {
-    expect(deferHistory(log).get('piqs')).toEqual({ n: 2, lastReason: 'Sat is full' });
+    expect(deferHistory(log).get('essays')).toEqual({ n: 2, lastReason: 'Sat is full' });
   });
   it("lists deferred, overdue and at-risk items, and shows what is not in today's plan", () => {
     const items = computeSlipping(
-      [c({ id: 'piqs', title: 'PIQs', due: '2026-10-21', targetMinutes: 180 }), c({ id: 'fine', title: 'Fine', due: '2026-12-01' }), c({ id: 'late', title: 'Late', due: '2026-10-16' })],
+      [c({ id: 'essays', title: 'essays', due: '2026-10-21', targetMinutes: 180 }), c({ id: 'fine', title: 'Fine', due: '2026-12-01' }), c({ id: 'late', title: 'Late', due: '2026-10-16' })],
       [], log, '2026-10-18', new Set(['late']),
     );
-    expect(items.map((i) => i.id)).toEqual(['late', 'piqs']);
+    expect(items.map((i) => i.id)).toEqual(['late', 'essays']);
     expect(items[1]).toMatchObject({ times_deferred: 2, in_todays_plan: false });
-    expect(slippingLines(items)[1]).toBe("- PIQs: due in 3 days, 0 of 180 min done, deferred 2 times, NOT in today's plan");
+    expect(slippingLines(items)[1]).toBe("- essays: due in 3 days, 0 of 180 min done, deferred 2 times, NOT in today's plan");
   });
 });
 
@@ -74,7 +74,7 @@ describe('through the server', () => {
     await tool('set_commitments', {
       reviewed: true,
       commitments: [
-        { id: 'piq-3', title: 'PIQ 3', due: '2026-10-21', target_minutes: 90 },
+        { id: 'essay-3', title: 'essay 3', due: '2026-10-21', target_minutes: 90 },
         { id: 'later', title: 'Later thing', due: '2026-11-20', target_minutes: 60 },
       ],
     });
@@ -85,7 +85,7 @@ describe('through the server', () => {
 
   it('ignores protected and daily from older callers without an error', async () => {
     const { tool } = await setup();
-    const r = await tool('set_commitments', { commitments: [{ id: 'piq-3', protected: true, daily: true, his_words: 'ignored entirely' }] });
+    const r = await tool('set_commitments', { commitments: [{ id: 'essay-3', protected: true, daily: true, his_words: 'ignored entirely' }] });
     expect(r.isError).toBe(false);
     const f = (await tool('get_framework', {})).data;
     expect(f.protected).toBeUndefined();
@@ -96,11 +96,11 @@ describe('through the server', () => {
 
   it('refuses a deferral of an item due within a week with nothing done, unless he said so', async () => {
     const { tool } = await setup();
-    const r = await tool('defer_commitment', { id: 'piq-3', until: '2026-10-20', reason: 'too busy today' });
+    const r = await tool('defer_commitment', { id: 'essay-3', until: '2026-10-20', reason: 'too busy today' });
     expect(r.isError).toBe(true);
     expect(r.data).toContain('nothing done');
     expect(r.data).not.toContain('floor');
-    const ok = await tool('defer_commitment', { id: 'piq-3', until: '2026-10-20', reason: 'he is sick', his_words: 'put the PIQs off, I am sick' });
+    const ok = await tool('defer_commitment', { id: 'essay-3', until: '2026-10-20', reason: 'he is sick', his_words: 'put the essays off, I am sick' });
     expect(ok.isError).toBe(false);
   });
 
@@ -108,8 +108,8 @@ describe('through the server', () => {
     const { tool } = await setup();
     await tool('defer_commitment', { id: 'later', until: '2026-10-22', reason: 'first deferral is fine, far from due' });
     const f = (await tool('get_framework', {})).data;
-    expect(f.slipping.map((s: any) => [s.id, s.times_deferred])).toEqual([['piq-3', 0], ['later', 1]]);
-    expect(f.slipping_lines[0]).toContain('PIQ 3');
+    expect(f.slipping.map((s: any) => [s.id, s.times_deferred])).toEqual([['essay-3', 0], ['later', 1]]);
+    expect(f.slipping_lines[0]).toContain('essay 3');
     const plan = (await tool('set_daily_plan', { date: '2026-10-18', tasks: [{ title: 'Reading', minutes: 30 }] })).data;
     expect(plan.framework_check?.floor_blocks_missing).toBeUndefined();
   });
@@ -119,7 +119,7 @@ describe('through the server', () => {
     await tool('set_day_info', { date: '2026-10-18', headline: 'Light day', sections: [{ title: 'Warnings', body: '- rest' }] });
     const today = await apiDay(store, '2026-10-18');
     expect(today.sections.map((s: any) => s.title)).toEqual(['Slipping', 'Warnings']);
-    expect(today.sections[0].body).toContain("PIQ 3: due in 3 days, 0 of 90 min done, NOT in today's plan");
+    expect(today.sections[0].body).toContain("essay 3: due in 3 days, 0 of 90 min done, NOT in today's plan");
     const other = await apiDay(store, '2026-10-19');
     expect(other.sections).toEqual([]);
   });

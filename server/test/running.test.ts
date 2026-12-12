@@ -21,7 +21,7 @@ async function setup() {
     date: '2026-10-18',
     tasks: [
       { title: 'Calc 3: 6.6 practice', tag: 'calculus3', start: '19:00', minutes: 45, notes: 'private detail about a head injury' },
-      { title: 'PIQ 6', tag: 'college', start: '20:00', minutes: 20 },
+      { title: 'essay 6', tag: 'college', start: '20:00', minutes: 20 },
     ],
   });
   return { store, tool, running, ids: plan.tasks.map((t: any) => t.id) as string[] };

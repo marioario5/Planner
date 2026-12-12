@@ -143,8 +143,8 @@ const SWAP_WINDOW_MIN = 120;
 /**
  * Lateness with order swaps taken out, so doing two neighbouring blocks the other way round is not counted as lateness.
  * When a block was planned right before another but he finished it after that one, and both ticks are within two hours
- * of each other, each is compared with the other's planned end instead of its own: planned PIQ 1:35 / Calc 12:20 and
- * done Calc-after-PIQ stays on time for both, while being genuinely behind still shows as behind. Everything else keeps
+ * of each other, each is compared with the other's planned end instead of its own: planned essay 1:35 / Calc 12:20 and
+ * done Calc-after-essay stays on time for both, while being genuinely behind still shows as behind. Everything else keeps
  * its own planned end, so a block that was simply put off until late at night is still late and the blocks done on time
  * around it are not blamed. Only blocks `lateMinutes` can measure are used. Returns id -> minutes after the planned end
  * (negative = early).

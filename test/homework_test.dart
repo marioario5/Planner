@@ -149,7 +149,7 @@ void main() {
     });
 
     test('a class keeps its color, and the form validates', () {
-      expect(subjectColor('AP Chem'), subjectColor('  ap chem '));
+      expect(subjectColor('Class A'), subjectColor('  class a '));
       expect(HwDraft().validate(), 'needs a title');
       expect(HwDraft(title: 'x', minutes: 0).validate(), isNotNull);
       expect(HwDraft(title: 'x', minutes: 45).validate(), isNull);
@@ -180,12 +180,12 @@ void main() {
 
     List<HwItem> sample() => [
           item('late', 'Reading quiz', '2026-12-08', subject: 'English', minutes: 20),
-          item('now', 'Chem packet', '2026-12-10', subject: 'AP Chem', minutes: 80, split: 5),
-          item('tmr', 'Stats worksheet', '2026-12-11', subject: 'AP Stats', minutes: 45),
-          item('wk', 'Lab report', '2026-12-15', subject: 'AP Chem', minutes: 90, split: 2),
+          item('now', 'Chem packet', '2026-12-10', subject: 'Class A', minutes: 80, split: 5),
+          item('tmr', 'Stats worksheet', '2026-12-11', subject: 'Class C', minutes: 45),
+          item('wk', 'Lab report', '2026-12-15', subject: 'Class A', minutes: 90, split: 2),
           item('far', 'Essay draft', '2027-01-04', subject: 'English'),
           item('nodate', 'Someday thing', null),
-          item('fin', 'Old worksheet', '2026-12-09', subject: 'AP Stats', done: true),
+          item('fin', 'Old worksheet', '2026-12-09', subject: 'Class C', done: true),
         ];
 
     testWidgets('shows loading first, then the sections in order with the right rows', (tester) async {
