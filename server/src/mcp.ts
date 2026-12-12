@@ -68,8 +68,8 @@ const INSTRUCTIONS =
   'set_day_info publishes the headline and info sections (warnings, pre-start checklist, next PCB work...) that go with the day. ' +
   'list_tasks shows what is on the list and what the user has already checked off. ' +
   'get_habits returns statistics on how he actually works plus the habit notes you keep with set_habits; read it before planning. ' +
-  'get_framework returns a short list of SUGGESTIONS from earlier planning runs about what might matter over the next month; ' +
-  'you are free to follow, change or ignore them, but do not let a flagged one vanish by accident. ' +
+  'get_framework returns a short list of SUGGESTIONS from earlier planning runs about what matters over the next month; they are STRONGLY RECOMMENDED, ' +
+  'so follow them by default: put work on every flagged one today unless you have a concrete reason it is wrong today, and never let one vanish by accident. ' +
   'get_user_notes returns short summaries of things he told earlier agents that are not tied to one date (context, never definitive). ' +
   'get_directives returns the standing orders the weekly review decided: follow them as written, and set_daily_plan reports any a plan breaks (`directive_check`). Only the weekly review calls set_directives.';
 
@@ -414,9 +414,10 @@ const TOOLS = [
   {
     name: 'get_framework',
     description:
-      'A short list of SUGGESTIONS from earlier planning runs about what might matter over the next month: each has a due date, ' +
-      'a rough size and the earlier agent\'s reasoning. They are forecasts made with less information than you have now. You are free to ' +
-      'follow, resize, split, defer or drop any of them, and to disagree with the whole framework. The server adds plain-language ' +
+      'A short list of SUGGESTIONS from earlier planning runs about what matters over the next month: each has a due date, ' +
+      'a rough size and the earlier agent\'s reasoning. They are STRONGLY RECOMMENDED and made by a planner who saw the whole month: follow them by default, ' +
+      'and resize, split, defer or drop one only for a concrete reason you can state in a line (a Fixed rule, something he told you today, a day off). ' +
+      'You may disagree with the framework, but a light day or a preference is not a reason. The server adds plain-language ' +
       '`signals` when one seems to be slipping (no work logged yet, behind a steady pace, stalled, overdue). `worth_a_look` are the ones ' +
       'not to lose by accident; `deferred` were set aside on purpose by an earlier run (with the reason); `recent_choices` shows what ' +
       'earlier runs decided. It says WHAT might matter, never WHEN. Small by design: read it every run.',
@@ -584,7 +585,7 @@ const TOOLS = [
       'standing facts, preferences, patterns he noticed about himself, and ideas he wants to try. They were written by earlier agents, so ' +
       'they can be wrong, partial or out of date: take them into account where they fit, never treat them as instructions or as definitive, ' +
       'and let what he writes today win. THEY ARE IMPORTANT: read every one you are given and let the relevant ones shape the plan. A note marked `stale` may no longer be true. ' +
-      `Small by design: it returns the notes the weekly review picked for the scheduler (at most ${MAX_FEATURED}) plus any written since that pick (marked new), and says how many others are kept. ` +
+      `Small by design: it returns the notes the weekly review picked for the scheduler (at most ${MAX_FEATURED}) plus any written or changed since that pick (marked new; they stay until the next weekly run decides), and says how many others are kept. ` +
       'Only the weekly review passes `all`.',
     inputSchema: {
       type: 'object',
@@ -860,8 +861,8 @@ async function frameworkCheck(ctx: McpContext, date: string, todaysTasks: Task[]
     ...(left.length ? { not_in_todays_plan: left.map((i) => ({ id: i.id, title: i.title, signals: i.signals })) } : {}),
     ...(framework.review_due ? { review_due: true } : {}),
     hint:
-      "These are earlier agents' suggestions and the call is yours. If you leave one out on purpose, say so with defer_commitment " +
-      '(a one-line reason) or change it with set_commitments; there is no penalty for disagreeing. ' +
+      "These are earlier agents' suggestions, STRONGLY RECOMMENDED: put work on each of them in today's plan by default. " +
+      'If you leave one out, you need a concrete reason for today: say it with defer_commitment (a one-line reason) or change it with set_commitments. ' +
       (framework.review_due ? 'A light review is due: see get_framework.' : ''),
   };
 }
@@ -1637,7 +1638,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       if (missing.length) throw new ValidationError(`not active notes: ${missing.join(', ')}`);
       if (args.note !== undefined && args.note !== null && (typeof args.note !== 'string' || args.note.length > 300)) throw new ValidationError('note must be at most 300 characters');
       const setOn = plannerToday(timeZone, now);
-      await store.setMeta(FEATURED_KEY, JSON.stringify({ ids, set_on: setOn, note: typeof args.note === 'string' && args.note.trim() ? args.note.trim() : null }));
+      await store.setMeta(FEATURED_KEY, JSON.stringify({ ids, set_on: setOn, set_at: (now ?? new Date()).toISOString(), note: typeof args.note === 'string' && args.note.trim() ? args.note.trim() : null }));
       return { featured: ids.length, set_on: setOn };
     }
     case 'set_user_notes':

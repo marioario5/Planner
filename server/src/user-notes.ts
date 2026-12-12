@@ -14,15 +14,17 @@ export const FEATURED_KEY = 'featured_notes';
 export interface Featured {
   ids: string[];
   setOn: string; // the planner day the weekly review made the pick
+  /** The exact moment of the pick (ISO). Older picks have none, so they fall back to the day. */
+  setAt: string | null;
   note: string | null;
 }
 
 export function parseFeatured(raw: string | null): Featured | null {
   if (!raw) return null;
   try {
-    const j = JSON.parse(raw) as { ids?: unknown; set_on?: unknown; note?: unknown };
+    const j = JSON.parse(raw) as { ids?: unknown; set_on?: unknown; set_at?: unknown; note?: unknown };
     if (!Array.isArray(j.ids) || typeof j.set_on !== 'string') return null;
-    return { ids: j.ids.filter((x): x is string => typeof x === 'string'), setOn: j.set_on, note: typeof j.note === 'string' ? j.note : null };
+    return { ids: j.ids.filter((x): x is string => typeof x === 'string'), setOn: j.set_on, setAt: typeof j.set_at === 'string' ? j.set_at : null, note: typeof j.note === 'string' ? j.note : null };
   } catch {
     return null;
   }
@@ -55,7 +57,7 @@ export interface UserNoteView {
   stale?: string;
   /** In the full list: whether the weekly review picked it for the scheduler. */
   featured?: boolean;
-  /** In the scheduler's list: written since the weekly review's pick, so it has not been looked at yet. */
+  /** In the scheduler's list: written or changed since the weekly review's pick, so it has not been looked at yet. It stays visible until the next weekly run decides. */
   new?: boolean;
 }
 
@@ -68,6 +70,11 @@ function view(n: UserNote, today: string): UserNoteView {
   return v;
 }
 
+/** True when the note was written or changed after the weekly review's pick, so the review has not looked at it yet. */
+export function isNewSincePick(n: UserNote, featured: Featured): boolean {
+  return featured.setAt ? n.updatedAt > featured.setAt : n.notedOn > featured.setOn;
+}
+
 /**
  * What the scheduler sees by default: the notes the weekly review picked (at most MAX_FEATURED), plus any written since the pick so
  * a note it just saved is not forgotten. With no pick yet, the newest few. `everything` (the weekly review) returns every active note
@@ -78,7 +85,7 @@ export function viewUserNotes(notes: UserNote[], today: string, everything = fal
   const picked = new Set(featured?.ids ?? []);
   let shown: UserNote[];
   if (everything) shown = active;
-  else if (featured) shown = active.filter((n) => picked.has(n.id) || n.notedOn > featured.setOn);
+  else if (featured) shown = active.filter((n) => picked.has(n.id) || isNewSincePick(n, featured));
   else {
     const newest = new Set([...active].sort((a, b) => (a.confirmedOn < b.confirmedOn ? 1 : -1)).slice(0, MAX_FEATURED).map((n) => n.id));
     shown = active.filter((n) => newest.has(n.id));
@@ -87,7 +94,7 @@ export function viewUserNotes(notes: UserNote[], today: string, everything = fal
   const views = shown.map((n) => {
     const v = view(n, today);
     if (everything && featured) v.featured = picked.has(n.id);
-    if (!everything && featured && !picked.has(n.id)) v.new = true;
+    if (!everything && featured && !picked.has(n.id) && isNewSincePick(n, featured)) v.new = true;
     return v;
   });
   const out: {

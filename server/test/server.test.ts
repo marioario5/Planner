@@ -765,20 +765,21 @@ describe('framework: suggestions, deferrals and the publish check', () => {
   const propose = (commitments: object[], extra: object = {}) => tool('set_commitments', { commitments, ...extra });
   const framework = async (all = false) => (await tool('get_framework', { all })).data;
 
-  it('tells every reader these are suggestions it is free to ignore, even on an empty framework', async () => {
+  it('tells every reader to follow these suggestions by default, even on an empty framework', async () => {
     const f = await framework();
     expect(f.note_to_you).toContain('SUGGESTIONS from earlier planning runs');
-    expect(f.note_to_you).toContain('free to follow, resize, split, defer or drop');
+    expect(f.note_to_you).toContain('STRONGLY RECOMMENDED');
+    expect(f.note_to_you).toContain('FOLLOW THE FRAMEWORK BY DEFAULT');
     expect(f.counts.open).toBe(0);
     expect(f.review_due).toBe(true);
     expect(f.review_hint).toContain('your call how much');
   });
 
-  it('says in its tool descriptions that these are suggestions and the agent has freedom', async () => {
+  it('says in its tool descriptions that these are strongly recommended and followed by default', async () => {
     const { body } = await rpc('tools/list');
     const desc = (n: string) => body.result.tools.find((t: any) => t.name === n).description as string;
     expect(desc('get_framework')).toContain('SUGGESTIONS from earlier planning runs');
-    expect(desc('get_framework')).toContain('free to');
+    expect(desc('get_framework')).toContain('STRONGLY RECOMMENDED');
     expect(desc('get_framework')).toContain('never WHEN');
     expect(desc('set_commitments')).toContain('disagree');
     expect(desc('defer_commitment')).toContain('deliberately hard');
@@ -810,7 +811,7 @@ describe('framework: suggestions, deferrals and the publish check', () => {
     const left = await tool('set_daily_plan', { tasks: [{ title: 'Calc', minutes: 30, start: '15:30' }] });
     expect(left.isError).toBe(false); // published regardless
     expect(left.data.framework_check.not_in_todays_plan.map((i: any) => i.id)).toEqual(['piq-7']);
-    expect(left.data.framework_check.hint).toContain('no penalty for disagreeing');
+    expect(left.data.framework_check.hint).toContain('STRONGLY RECOMMENDED');
     expect(left.data.framework_check.hint).toContain("earlier agents' suggestions");
 
     const covered = await tool('set_daily_plan', { tasks: [{ title: 'PIQ 7 outline', minutes: 45, start: '15:30', commitment: 'piq-7' }] });

@@ -24,12 +24,14 @@ const fw = (commitments: Commitment[], work: CommitmentWork[] = [], reviewedOn: 
 const signalsOf = (f: ReturnType<typeof fw>, id: string) => f.worth_a_look.find((i) => i.id === id)?.signals ?? [];
 
 describe('framing', () => {
-  it('always tells the reader these are suggestions it is free to ignore', () => {
+  it('always tells the reader these are strongly recommended suggestions to follow by default', () => {
     const f = fw([]);
     expect(f.note_to_you).toBe(NOTE_TO_YOU);
     expect(NOTE_TO_YOU).toContain('SUGGESTIONS from earlier planning runs');
-    expect(NOTE_TO_YOU).toContain('free to follow, resize, split, defer or drop');
-    expect(NOTE_TO_YOU).toContain('disagree with the whole framework');
+    expect(NOTE_TO_YOU).toContain('STRONGLY RECOMMENDED');
+    expect(NOTE_TO_YOU).toContain('FOLLOW THE FRAMEWORK BY DEFAULT');
+    expect(NOTE_TO_YOU).toContain('a concrete reason');
+    expect(NOTE_TO_YOU).toContain('You may disagree with the framework');
     expect(NOTE_TO_YOU).toContain('not verdicts');
   });
 

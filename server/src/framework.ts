@@ -23,10 +23,12 @@ const REVIEW_EVERY_DAYS = 7;
 const RECENT_CHOICES = 10;
 
 export const NOTE_TO_YOU =
-  'These are SUGGESTIONS from earlier planning runs about how they thought the coming month might play out, ' +
-  'made with less information than you have today. You are free to follow, resize, split, defer or drop any of them, ' +
-  'and to disagree with the whole framework (then change it with set_commitments so the next planner inherits your view). ' +
-  "The only ask: don't let a flagged item vanish by accident. Either it's in today's plan, or you left it out on purpose " +
+  'These are SUGGESTIONS from earlier planning runs about how they thought the coming month would play out, and they are STRONGLY RECOMMENDED: ' +
+  'each one is there because a planner who looked at the whole month decided the work had to start early to be done on time, and he relies on them being followed. ' +
+  'FOLLOW THE FRAMEWORK BY DEFAULT: put work on every flagged item in today\'s plan (give the block `commitment: "<id>"`) unless you have a concrete reason today that ' +
+  'makes it wrong (a Fixed rule, something he told you today, an illness, a day he has off). Only then resize, split, defer or drop it, and say why in one line. ' +
+  'You may disagree with the framework, but the bar is a real reason, not a preference or a light day; change it with set_commitments so the next planner inherits your view. ' +
+  "A flagged item must never vanish by accident: either it's in today's plan, or you left it out on purpose " +
   '(defer_commitment with a one-line reason, or drop/resize it). Signals are observations, not verdicts.';
 
 const daysBetween = (from: string, to: string): number =>
