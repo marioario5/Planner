@@ -278,6 +278,35 @@ describe('real durations from the Start button', () => {
 });
 
 describe('capacity: what a day can really hold', () => {
+  it('splits weekends by how much was planned, and counts the minutes he really worked', () => {
+    const quiet = ['2026-10-03', '2026-10-04', '2026-10-10']; // light weekend days: one 30-minute block each
+    const crunch = ['2026-10-11', '2026-10-17', '2026-10-18']; // heavy: 300 planned, ticked with Start presses
+    const tasks = [
+      ...quiet.map((date) => task({ date, start: '10:00', minutes: 30, tick: '10:35' })),
+      ...crunch.flatMap((date) => [
+        task({ date, tag: 'college', start: '10:00', minutes: 150, began: '10:00', tick: '12:40' }), // 160 min real
+        task({ date, tag: 'college', start: '13:00', minutes: 150, began: '13:00', tick: '15:30' }), // 150 min real
+        task({ date, tag: 'college', start: '16:00', minutes: null, began: '16:00', tick: '17:00' }), // no planned length: 60 real
+      ]),
+    ];
+    const w = computeHabits(tasks, TZ, TODAY).capacity.weekend!;
+    expect(w.median_done_minutes).toBe(200); // the plain median blends quiet and busy days (30 and 370)
+    expect(w.by_demand.light).toEqual({ days: 3, median_done_minutes: 30, done_on_day_pct: 100 });
+    expect(w.by_demand.heavy?.median_done_minutes).toBe(370);
+    expect(w.under_load).toEqual({ days: 3, median_done_minutes: 370, basis: 'heavy' });
+    expect(w.peak_done_minutes).toBe(370);
+  });
+
+  it('withholds under_load when there are too few demanding days', () => {
+    const tasks = [
+      ...['2026-10-03', '2026-10-04', '2026-10-10'].map((date) => task({ date, start: '10:00', minutes: 30, tick: '10:35' })),
+      task({ date: '2026-10-11', start: '10:00', minutes: 300, tick: '14:00' }),
+    ];
+    const w = computeHabits(tasks, TZ, TODAY).capacity.weekend!;
+    expect(w.under_load).toBeNull();
+    expect(w.by_demand.heavy).toBeNull();
+  });
+
   it('reports planned vs finished work, ignoring dinner and wrap-up and unfinished blocks', () => {
     const tasks = WEEKDAYS.flatMap((date, i) => [
       task({ date, tag: 'school', start: '16:00', minutes: 30, tick: '16:40' }),
@@ -294,6 +323,9 @@ describe('capacity: what a day can really hold', () => {
       median_done_minutes: 30,
       good_day_done_minutes: 75,
       done_on_day_pct: 47, // 7 of 15 work blocks
+      peak_done_minutes: 75,
+      under_load: { days: 5, median_done_minutes: 30, basis: 'heavy' }, // 125 planned a day is a heavy weekday
+      by_demand: { light: null, normal: null, heavy: { days: 5, median_done_minutes: 30, done_on_day_pct: 47 } },
     });
     expect(h.capacity.weekend).toBeNull();
     expect(h.insufficient).toContainEqual({ measure: 'capacity_weekend', key: 'days', n: 0 });

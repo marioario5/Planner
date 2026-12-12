@@ -29,6 +29,7 @@ export const MAX_WINDOW_DAYS = 90;
 const MIN_TAG_SAMPLES = 3;
 const MIN_POSITION_SAMPLES = 5;
 const MIN_PROFILE_DAYS = 3;
+const MIN_HEAVY_DAYS = 3; // demanding days needed before "under load" is trusted
 const MIN_DAYS_FOR_CONFIDENCE = 5;
 /** Within this many minutes after the planned end still counts as on time. */
 const ON_TIME_SLACK_MIN = 10;
@@ -218,6 +219,16 @@ interface Capacity {
   /** A good day (75th percentile): the ceiling to plan as "if time allows", never as the base. */
   good_day_done_minutes: number;
   done_on_day_pct: number;
+  /** His best proven days (90th percentile of finished minutes): a ceiling for a real crunch, never a base. */
+  peak_done_minutes: number;
+  /**
+   * What he finishes when a lot was asked of him: the median finished minutes of the heavy days (lots planned), or of
+   * normal plus heavy days when there are too few heavy ones. Plan a deadline crunch to this; plan an ordinary day to
+   * `median_done_minutes`. Null when there are too few demanding days to say.
+   */
+  under_load: { days: number; median_done_minutes: number; basis: 'heavy' | 'normal_and_heavy' } | null;
+  /** The same days split by how much was planned (light / normal / heavy), so quiet days do not drag the figure down. */
+  by_demand: Record<'light' | 'normal' | 'heavy', { days: number; median_done_minutes: number; done_on_day_pct: number } | null>;
 }
 
 /**
@@ -381,7 +392,9 @@ export function computeHabits(
           planned: work.length,
           done: doneOnDay.length,
           plannedMin: work.reduce((n, t) => n + (t.minutes ?? 0), 0),
-          doneMin: doneOnDay.reduce((n, t) => n + (t.minutes ?? 0), 0),
+          // Minutes he really worked: Start to tick when he pressed Start, else the planned length. A block with
+          // no planned length used to count as 0, which made busy days look empty.
+          doneMin: doneOnDay.reduce((n, t) => n + (actualMinutes(t, timeZone, d.bulkIds) ?? t.minutes ?? 0), 0),
         };
       })
       .filter((r) => r.planned > 0);
@@ -389,8 +402,38 @@ export function computeHabits(
       insufficient.push({ measure: `capacity_${weekend ? 'weekend' : 'weekday'}`, key: 'days', n: rows.length });
       return null;
     }
+    // Fixed demand bands by planned minutes, because the planner sized each day to what was due.
+    const [lightBelow, heavyAbove] = weekend ? [100, 250] : [60, 120];
+    const band = (pick: (r: (typeof rows)[number]) => boolean) => {
+      const part = rows.filter(pick);
+      return part.length < 2
+        ? null
+        : {
+            days: part.length,
+            median_done_minutes: median(part.map((r) => r.doneMin)),
+            done_on_day_pct: pct(
+              part.reduce((n, r) => n + r.done, 0),
+              part.reduce((n, r) => n + r.planned, 0),
+            ),
+          };
+    };
+    const heavyRows = rows.filter((r) => r.plannedMin > heavyAbove);
+    const loadedRows = rows.filter((r) => r.plannedMin >= lightBelow);
+    const under_load =
+      heavyRows.length >= MIN_HEAVY_DAYS
+        ? { days: heavyRows.length, median_done_minutes: median(heavyRows.map((r) => r.doneMin)), basis: 'heavy' as const }
+        : loadedRows.length >= MIN_HEAVY_DAYS
+          ? { days: loadedRows.length, median_done_minutes: median(loadedRows.map((r) => r.doneMin)), basis: 'normal_and_heavy' as const }
+          : null;
     return {
       days: rows.length,
+      peak_done_minutes: percentile(rows.map((r) => r.doneMin), 0.9),
+      under_load,
+      by_demand: {
+        light: band((r) => r.plannedMin < lightBelow),
+        normal: band((r) => r.plannedMin >= lightBelow && r.plannedMin <= heavyAbove),
+        heavy: band((r) => r.plannedMin > heavyAbove),
+      },
       median_planned_blocks: median(rows.map((r) => r.planned)),
       median_done_blocks: median(rows.map((r) => r.done)),
       median_planned_minutes: median(rows.map((r) => r.plannedMin)),
