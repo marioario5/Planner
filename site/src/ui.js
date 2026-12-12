@@ -415,10 +415,10 @@
       tabs.appendChild(h('button', { class: 'tab' + (state.plan === p ? ' on' : ''), onclick: function () { state.plan = p; savePlan(); render(); } },
         'PLAN ' + p + (starts.length ? '\n' + formatClock(starts[0]) : '')));
     });
-    $('center').replaceChildren(
-      tabs,
-      h('div', { class: 'dateline' }, dateLabel(), h('span', { class: 'verse' }, state.date ? '  ·  ' + verseFor(state.date, window.__VERSES || []) : '')),
-      state.headline ? h('div', { class: 'headline' }, state.headline) : null);
+    // (replaceChildren turns a null argument into the text "null", so only real elements are passed)
+    var center = [tabs, h('div', { class: 'dateline' }, dateLabel(), h('span', { class: 'verse' }, state.date ? '  ·  ' + verseFor(state.date, window.__VERSES || []) : ''))];
+    if (state.headline) center.push(h('div', { class: 'headline' }, state.headline));
+    $('center').replaceChildren.apply($('center'), center);
   }
 
   function drawTicket(nextTask) {
@@ -463,6 +463,7 @@
     }
     kids.push(h('div', { class: 'hint' }, 'drag a slip between trays, or use its buttons · hold a flag 2 seconds if its times are wrong'));
     kids.push(h('div', { class: 'acts' },
+      h('button', { onclick: openHw }, 'ASSIGNMENTS', h('span', { class: 'hwbadge', id: 'hwbadge', style: hw.flagged ? '' : 'display:none' }, String(hw.flagged))),
       h('button', { onclick: openNotes }, 'NOTES'),
       h('button', { onclick: function () { refresh(true); } }, state.loading ? 'FETCHING...' : '[ REPRINT ]'),
       h('button', { class: 'quiet', onclick: lockAndForget }, 'LOCK')));
@@ -809,6 +810,274 @@
     if (s2) s2.scrollTop = scrollTop;
   }
 
+  // ---- assignments: the school homework list (a full second screen; the daily planner reads the same list) ----
+  // Everything about what is due, grouped and labelled lives in logic.mjs (hw* functions); this part draws it and talks to the server.
+  // The screen is its own layer, so a redraw of the desk never wipes a half-typed form; the form lives in `hw.form` across redraws.
+  var hw = { open: false, data: null, error: '', info: '', loading: false, pending: 0, form: null, formError: '', saving: false, showDone: false, noteDraft: null, noteSaving: false, flagged: 0 };
+  var HW_HINT = ['', 'one sitting', 'mostly one sitting', 'either way', 'splits fairly well', 'splits easily'];
+
+  function hwToday() { return (hw.data && hw.data.today) || localToday(); }
+  function hwErr(r, fallback) { return (r && r.body && r.body.error) || (r && r.status === 0 ? "can't reach server" : fallback); }
+
+  function updateHwBadge() {
+    hw.flagged = hw.data ? hwFlaggedCount(hw.data.open, hwToday()) : 0;
+    var b = $('hwbadge');
+    if (b) { b.textContent = String(hw.flagged); b.style.display = hw.flagged ? '' : 'none'; }
+  }
+
+  /** Reads the list. `quiet` = the background check for the button's badge (no loading text, and it never overwrites a change still on its way). */
+  function loadHw(quiet) {
+    if (hw.pending > 0) return Promise.resolve();
+    if (!quiet) { hw.loading = true; hw.error = ''; drawHw(); }
+    return api.notes('GET', '/api/homework').then(function (r) {
+      hw.loading = false;
+      if (hw.pending > 0) return;
+      if (r.ok && r.body && Array.isArray(r.body.open)) {
+        hw.data = { today: r.body.today, open: r.body.open, flagged: r.body.flagged || [], recently_done: r.body.recently_done || [], note_for_planner: r.body.note_for_planner || '' };
+        if (!quiet || !hw.error) hw.error = '';
+      } else if (!quiet) {
+        hw.error = hwErr(r, 'could not load the assignments');
+      }
+      updateHwBadge();
+      if (hw.open && !(quiet && (hw.form || hw.noteDraft !== null))) drawHw();
+    });
+  }
+
+  /** One change to the server. Resolves true on success (and shows the list the server sends back unless another change is still on its way). */
+  function hwSend(method, path, body) {
+    hw.pending++;
+    return api.notes(method, path, body).then(function (r) {
+      hw.pending--;
+      if (r.ok) {
+        if (hw.pending === 0 && r.body && Array.isArray(r.body.open)) {
+          hw.data = { today: r.body.today, open: r.body.open, flagged: r.body.flagged || [], recently_done: r.body.recently_done || [], note_for_planner: r.body.note_for_planner || '' };
+          updateHwBadge();
+        }
+        return { ok: true };
+      }
+      return { ok: false, error: hwErr(r, 'could not save') };
+    });
+  }
+
+  function onHwKey(e) { if (e.key === 'Escape' && !hw.form) closeHw(); }
+  function onHwHash() {
+    if (location.hash !== '#assignments' && hw.open) closeHw(true);
+    else if (location.hash === '#assignments' && !hw.open) openHw();
+  }
+
+  function openHw() {
+    if (hw.open) return;
+    hw.open = true;
+    hw.form = null; hw.formError = ''; hw.noteDraft = null; hw.info = '';
+    if (location.hash !== '#assignments') location.hash = 'assignments';
+    document.addEventListener('keydown', onHwKey);
+    var s = h('div', { class: 'hwscreen', id: 'hwscreen' });
+    document.body.appendChild(s);
+    drawHw();
+    loadHw(false);
+  }
+
+  function closeHw(fromHash) {
+    hw.open = false;
+    var s = $('hwscreen');
+    if (s) s.remove();
+    document.removeEventListener('keydown', onHwKey);
+    if (!fromHash && location.hash === '#assignments' && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  function hwTick(item, done) {
+    var before = hw.data;
+    hw.data = hwApplyTick(hw.data, item.id, done, Date.now(), hwToday());
+    hw.error = '';
+    updateHwBadge();
+    drawHw();
+    hwSend('PUT', '/api/homework/' + encodeURIComponent(item.id), { done: done }).then(function (r) {
+      if (!r.ok) {
+        hw.data = before;
+        hw.error = 'could not ' + (done ? 'tick' : 'untick') + ' "' + item.title + '": ' + r.error + ' (put back)';
+        updateHwBadge();
+        drawHw();
+        loadHw(true);
+      } else drawHw();
+    });
+  }
+
+  function hwDelete(item) {
+    if (!window.confirm('Delete "' + item.title + '" for good?')) return false;
+    hw.error = '';
+    hw.form = null;
+    hwSend('DELETE', '/api/homework/' + encodeURIComponent(item.id)).then(function (r) {
+      if (!r.ok) hw.error = 'could not delete: ' + r.error;
+      drawHw();
+    });
+    drawHw();
+    return true;
+  }
+
+  function hwSave() {
+    var f = hw.form;
+    if (!f || hw.saving) return;
+    var v = hwValidate(f);
+    if (v.error) { hw.formError = v.error; drawHw(); return; }
+    var id = f.id || hwNewId(Date.now(), Math.random());
+    hw.saving = true;
+    hw.formError = '';
+    drawHw();
+    hwSend('PUT', '/api/homework/' + encodeURIComponent(id), v.value).then(function (r) {
+      hw.saving = false;
+      if (!r.ok) { hw.formError = r.error; drawHw(); return; } // the form stays exactly as typed
+      hw.form = null;
+      drawHw();
+    });
+  }
+
+  function hwSaveNote() {
+    if (hw.noteDraft === null || hw.noteSaving) return;
+    var text = hw.noteDraft;
+    hw.noteSaving = true;
+    hw.error = '';
+    drawHw();
+    hwSend('PUT', '/api/homework-note', { text: text }).then(function (r) {
+      hw.noteSaving = false;
+      if (r.ok) { hw.noteDraft = null; hw.info = 'note saved'; setTimeout(function () { hw.info = ''; if (hw.open) drawHw(); }, 2500); }
+      else hw.error = 'could not save the note: ' + r.error; // the text stays in the box
+      drawHw();
+    });
+  }
+
+  function hwChip(label, on, onclick, extra) {
+    return h('button', { class: 'hwchip' + (on ? ' on' : '') + (extra ? ' ' + extra : ''), type: 'button', onclick: onclick }, label);
+  }
+
+  function hwDots(n) {
+    var kids = [];
+    for (var i = 1; i <= 5; i++) kids.push(h('i', { class: i <= n ? 'on' : '' }));
+    return h('span', { class: 'hwdots', title: 'splittable ' + n + ' of 5: ' + HW_HINT[n] }, kids);
+  }
+
+  function hwFormEl(all) {
+    var f = hw.form;
+    var today = hwToday();
+    function field(label, kid, hint) { return h('div', { class: 'hwfield' }, h('label', {}, label), kid, hint ? h('div', { class: 'hwhint' }, hint) : null); }
+    function text(key, ph, max, extra) {
+      var el = h('input', Object.assign({ type: 'text', maxlength: String(max), placeholder: ph }, extra || {}));
+      el.value = f[key];
+      el.addEventListener('input', function () { f[key] = el.value; });
+      el.addEventListener('keydown', function (e) { if (e.key === 'Enter') hwSave(); });
+      return el;
+    }
+    var title = text('title', 'e.g. Chapter 5 packet', 120, { id: 'hwtitle' });
+    var subject = text('subject', 'class', 40);
+    var subjects = hwSubjects(all).slice(0, 8);
+    var subjectChips = subjects.length ? h('div', { class: 'hwchips' }, subjects.map(function (s) {
+      return hwChip(s, f.subject === s, function () { f.subject = f.subject === s ? '' : s; drawHw(); }, '');
+    })) : null;
+    var date = h('input', { type: 'date' });
+    date.value = f.due;
+    date.addEventListener('change', function () { f.due = date.value; drawHw(); });
+    var quick = h('div', { class: 'hwchips' }, hwQuickDates(today).map(function (q) {
+      return hwChip(q.label, f.due === q.iso, function () { f.due = q.iso; drawHw(); });
+    }).concat([hwChip('NO DATE', !f.due, function () { f.due = ''; drawHw(); })]));
+    var mins = text('minutesText', 'minutes, or 1h 20m', 12);
+    var parsed = hwParseMinutes(f.minutesText);
+    var minChips = h('div', { class: 'hwchips' }, [15, 30, 45, 60, 90].map(function (m) {
+      return hwChip(hwMinutesLabel(m), parsed.ok && parsed.value === m, function () { f.minutesText = String(m); drawHw(); });
+    }));
+    var splitRow = h('div', { class: 'hwchips' }, [1, 2, 3, 4, 5].map(function (n) {
+      return hwChip(String(n), f.split === n, function () { f.split = f.split === n ? null : n; drawHw(); });
+    }));
+    var note = text('note', 'anything the planner should know (optional)', 300);
+    var err = h('div', { class: 'hwerr' }, hw.formError);
+    var form = h('div', { class: 'hwform' },
+      h('div', { class: 'hwformtitle' }, f.id ? 'EDIT ASSIGNMENT' : 'NEW ASSIGNMENT'),
+      field('WHAT', title),
+      field('CLASS', subject), subjectChips,
+      field('DUE', quick), h('div', { class: 'hwdate' }, date, h('span', { class: 'hwhint' }, f.due ? hwDueLabel(f.due, today) : 'no due date')),
+      field('HOW LONG', mins, parsed.ok ? '' : parsed.error), minChips,
+      field('SPLITTABLE (OPTIONAL)', splitRow, f.split ? f.split + ': ' + HW_HINT[f.split] : '1 = one sitting, 5 = splits easily'),
+      field('NOTE', note),
+      err,
+      h('div', { class: 'hwformacts' },
+        f.id ? h('button', { class: 'nbtn danger', type: 'button', onclick: function () { var it = all.filter(function (i) { return i.id === f.id; })[0]; if (it) hwDelete(it); } }, 'DELETE') : h('span'),
+        h('span', { class: 'nacts' },
+          h('button', { class: 'nbtn quiet', type: 'button', onclick: function () { hw.form = null; hw.formError = ''; drawHw(); } }, 'CANCEL'),
+          h('button', { class: 'nbtn', type: 'button', onclick: hwSave }, hw.saving ? 'SAVING...' : 'SAVE'))));
+    return form;
+  }
+
+  function hwRow(it, today, done) {
+    if (hw.form && hw.form.id === it.id) return hwFormEl(hwAll());
+    var d = hwDaysLeft(it.due, today);
+    var color = hwSubjectColor(it.subject);
+    var meta = [];
+    if (it.subject) meta.push(h('span', { class: 'hwsubj', style: 'background:' + color }, it.subject));
+    if (!done) meta.push(h('span', { class: 'hwdue' + (d !== null && d < 0 ? ' late' : d !== null && d <= 1 ? ' soon' : '') }, hwDueLabel(it.due, today)));
+    var est = hwMinutesLabel(it.minutes);
+    if (est) meta.push(h('span', { class: 'hwest' }, est));
+    if (it.split) meta.push(hwDots(it.split));
+    var box = h('button', { class: 'hwbox' + (done ? ' on' : ''), type: 'button', 'aria-label': (done ? 'untick ' : 'tick ') + it.title, onclick: function (e) { e.stopPropagation(); hwTick(it, !done); } });
+    var body = h('div', { class: 'hwmain' }, h('div', { class: 'hwname' }, it.title), h('div', { class: 'hwmeta' }, meta), it.note ? h('div', { class: 'hwnote' }, it.note) : null);
+    var row = h('div', { class: 'hwrow' + (done ? ' done' : ''), style: 'border-left-color:' + color, onclick: function () { hw.form = hwFormFor(it); hw.formError = ''; drawHw(); } }, box, body);
+    return row;
+  }
+
+  function hwAll() { return hw.data ? hw.data.open.concat(hw.data.recently_done) : []; }
+
+  function drawHw() {
+    var screen = $('hwscreen');
+    if (!screen) return;
+    var today = hwToday();
+    var data = hw.data;
+    var kids = [];
+
+    kids.push(h('div', { class: 'hwbar' },
+      h('button', { class: 'hwback', type: 'button', onclick: function () { closeHw(false); } }, '< BACK'),
+      h('h1', {}, 'ASSIGNMENTS'),
+      h('button', { class: 'hwadd', type: 'button', onclick: function () { hw.form = hwFormFor(null); hw.formError = ''; drawHw(); setTimeout(function () { var t = $('hwtitle'); if (t) t.focus(); }, 0); } }, '+ ADD')));
+
+    if (hw.error) kids.push(h('div', { class: 'hwbanner' }, hw.error, hw.data ? null : h('button', { class: 'nbtn', type: 'button', onclick: function () { loadHw(false); } }, 'TRY AGAIN')));
+    if (hw.info) kids.push(h('div', { class: 'hwbanner ok' }, hw.info));
+
+    if (!data) {
+      kids.push(h('div', { class: 'hwempty' }, hw.error ? 'the list did not load' : 'loading...'));
+    } else {
+      var sum = hwSummary(data.open, today);
+      kids.push(h('div', { class: 'hwsum' },
+        h('div', {}, h('span', {}, 'OPEN'), h('b', {}, String(sum.count))),
+        h('div', {}, h('span', {}, 'NEXT DUE'), h('b', {}, sum.next ? sum.next.label : '-'), sum.next ? h('em', {}, sum.next.title) : null),
+        h('div', {}, h('span', {}, 'TIME'), h('b', {}, hwMinutesLabel(sum.minutes) || '0m'), sum.unestimated ? h('em', {}, sum.unestimated + ' w/o estimate') : null)));
+
+      if (hw.form && !hw.form.id) kids.push(hwFormEl(hwAll()));
+
+      if (!data.open.length && !(hw.form && !hw.form.id)) {
+        kids.push(h('div', { class: 'hwempty big' }, 'Nothing due. Enjoy it.', h('div', {}, h('button', { class: 'nbtn', type: 'button', onclick: function () { hw.form = hwFormFor(null); drawHw(); } }, '+ ADD ONE'))));
+      }
+      hwSections(data.open, today).forEach(function (sec) {
+        kids.push(h('div', { class: 'hwsec ' + sec.key }, h('span', {}, sec.label), h('em', {}, String(sec.items.length))));
+        sec.items.forEach(function (it) { kids.push(hwRow(it, today, false)); });
+      });
+
+      var recent = data.recently_done;
+      if (recent.length) {
+        kids.push(h('button', { class: 'hwsec toggle', type: 'button', onclick: function () { hw.showDone = !hw.showDone; drawHw(); } },
+          h('span', {}, (hw.showDone ? 'v ' : '> ') + 'DONE (LAST 7 DAYS)'), h('em', {}, String(recent.length))));
+        if (hw.showDone) recent.forEach(function (it) { kids.push(hwRow(it, today, true)); });
+      }
+
+      var noteText = hw.noteDraft === null ? data.note_for_planner : hw.noteDraft;
+      var ta = h('textarea', { maxlength: '1000', rows: '3', placeholder: 'anything the planner should know this week: tired, a test coming, a day you are away' });
+      ta.value = noteText;
+      var count = h('span', { class: 'ncount' }, noteText.length + '/1000');
+      ta.addEventListener('input', function () { hw.noteDraft = ta.value; count.textContent = ta.value.length + '/1000'; });
+      kids.push(h('div', { class: 'hwsec' }, h('span', {}, 'NOTE FOR THE PLANNER')));
+      kids.push(h('div', { class: 'hwnotebox' }, ta,
+        h('div', { class: 'nrow' }, count, h('button', { class: 'nbtn', type: 'button', onclick: hwSaveNote }, hw.noteSaving ? 'SAVING...' : 'SAVE NOTE'))));
+    }
+    screen.replaceChildren(h('div', { class: 'hwcol' }, kids));
+  }
+
+  window.addEventListener('hashchange', onHwHash);
+
   // ---- go ----
   setScale();
   window.addEventListener('resize', setScale);
@@ -823,6 +1092,8 @@
   document.addEventListener('pointercancel', function (e) { endDrag(e, true); });
   render();
   refresh(true);
+  loadHw(true); // the number on the ASSIGNMENTS button
+  if (location.hash === '#assignments') openHw();
 
   // the running timers count up by themselves
   setInterval(function () {
@@ -843,4 +1114,5 @@
   window.addEventListener('focus', function () { refresh(false); music.sync(); });
   setInterval(function () { if (document.visibilityState === 'visible') music.sync(); }, 10000); // the light follows playback within about 40 seconds
   window.addEventListener('online', function () { refresh(false); music.sync(); });
+  setInterval(function () { if (document.visibilityState === 'visible') loadHw(true); }, 60000);
 })();

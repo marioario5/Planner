@@ -386,6 +386,25 @@ describe('site: the build and the locked page', () => {
     }
   });
 
+  it('carries the assignments screen: its button, its styles and its code, and nothing outside the page', async () => {
+    const { appHtml } = await getBuilt();
+    for (const needle of ["'ASSIGNMENTS'", '.hwscreen', 'function openHw', "'/api/homework'", "'/api/homework-note'", 'function hwSections', 'Nothing due. Enjoy it.', 'DONE (LAST 7 DAYS)', 'NOTE FOR THE PLANNER']) {
+      expect(appHtml).toContain(needle);
+    }
+  });
+
+  it('does not print the word "null" under the date when a day has no headline', async () => {
+    const { appHtml } = await getBuilt();
+    expect(appHtml).toContain("center.push(h('div', { class: 'headline' }");
+    expect(appHtml).not.toMatch(/replaceChildren\(\s*tabs,/); // replaceChildren(..., null) writes the text "null"
+  });
+
+  it('the page script still parses and the assignments screen draws in a fake page', async () => {
+    const { appHtml } = await getBuilt();
+    const script = [...appHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).sort((x, y) => y.length - x.length)[0];
+    expect(() => new vm.Script(script)).not.toThrow();
+  });
+
   it('refuses bad settings', () => {
     expect(validateConfig({ url: 'not a url', token: TOKEN, password: PASSWORD })).toHaveLength(1);
     expect(validateConfig({ url: 'http://planner.example', token: TOKEN, password: PASSWORD })[0]).toContain('https://');

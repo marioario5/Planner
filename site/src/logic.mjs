@@ -499,3 +499,176 @@ export function createMusicTracker({ storage, send, fetchCurrent, clock = () => 
     },
   };
 }
+
+// ---- the assignments screen (the school homework list; the server keeps it and the daily planner reads it) ----
+
+const HW_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const HW_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const HW_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const HW_COLORS = ['#8BAF7C', '#6C8EBF', '#D4A843', '#9C7BBC', '#B5838D', '#E8A0A0', '#7FB5B0', '#C98B5B'];
+export const HW_GROUPS = [
+  ['overdue', 'OVERDUE'],
+  ['today', 'TODAY'],
+  ['tomorrow', 'TOMORROW'],
+  ['week', 'THIS WEEK'],
+  ['later', 'LATER'],
+  ['none', 'NO DATE'],
+];
+
+const hwDate = (iso) => new Date(iso + 'T00:00:00Z');
+
+/** Whole days from `today` to `due` (negative once late); null with no date. */
+export function hwDaysLeft(due, today) {
+  if (!due || !HW_DATE.test(due) || !HW_DATE.test(today)) return null;
+  return Math.round((hwDate(due) - hwDate(today)) / 86400000);
+}
+
+/** "Fri Dec 18". */
+export function hwDateText(iso) {
+  if (!HW_DATE.test(iso || '')) return '';
+  const d = hwDate(iso);
+  return HW_DAYS[d.getUTCDay()] + ' ' + HW_MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate();
+}
+
+/** Today, Tomorrow, "Fri Dec 18", or "2d late" (with its date). */
+export function hwDueLabel(due, today) {
+  const d = hwDaysLeft(due, today);
+  if (d === null) return 'No date';
+  if (d < 0) return -d + 'd late · ' + hwDateText(due);
+  if (d === 0) return 'Today';
+  if (d === 1) return 'Tomorrow';
+  return hwDateText(due);
+}
+
+/** "1h 20m", "45m", "2h"; empty for no estimate. */
+export function hwMinutesLabel(m) {
+  if (!Number.isInteger(m) || m <= 0) return '';
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r ? h + 'h ' + r + 'm' : h + 'h';
+}
+
+/** Which section an open item belongs in. */
+export function hwGroupKey(due, today) {
+  const d = hwDaysLeft(due, today);
+  if (d === null) return 'none';
+  if (d < 0) return 'overdue';
+  if (d === 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  return d <= 7 ? 'week' : 'later';
+}
+
+const hwBefore = (a, b) => ((a.due || '9999') < (b.due || '9999') ? -1 : (a.due || '9999') > (b.due || '9999') ? 1 : String(a.title).localeCompare(String(b.title)));
+
+/** The non-empty sections, in order, each with its items soonest first. */
+export function hwSections(open, today) {
+  const by = {};
+  for (const it of open || []) (by[hwGroupKey(it.due, today)] = by[hwGroupKey(it.due, today)] || []).push(it);
+  return HW_GROUPS.filter(([k]) => by[k] && by[k].length).map(([key, label]) => ({ key, label, items: by[key].slice().sort(hwBefore) }));
+}
+
+/** The strip at the top: how many are open, what is due next, how much time they add up to. */
+export function hwSummary(open, today) {
+  const list = (open || []).slice().sort(hwBefore);
+  const dated = list.find((i) => i.due);
+  return {
+    count: list.length,
+    next: dated ? { label: hwDueLabel(dated.due, today), title: dated.title } : null,
+    minutes: list.reduce((n, i) => n + (Number.isInteger(i.minutes) ? i.minutes : 0), 0),
+    unestimated: list.filter((i) => !Number.isInteger(i.minutes)).length,
+  };
+}
+
+/** Open items due tomorrow or sooner: the number on the button. */
+export function hwFlaggedCount(open, today) {
+  return (open || []).filter((i) => { const d = hwDaysLeft(i.due, today); return d !== null && d <= 1; }).length;
+}
+
+/** A colour for a class that stays the same every time. */
+export function hwSubjectColor(subject) {
+  const s = String(subject || '').trim().toLowerCase();
+  if (!s) return '#A39A8B';
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return HW_COLORS[h % HW_COLORS.length];
+}
+
+/** Classes used before, most used first, for the quick chips. */
+export function hwSubjects(items) {
+  const n = new Map();
+  for (const i of items || []) if (i.subject) n.set(i.subject, (n.get(i.subject) || 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([s]) => s);
+}
+
+/** Due-date shortcuts: Today, Tomorrow, then the next few days by weekday name, then a week out. */
+export function hwQuickDates(today) {
+  if (!HW_DATE.test(today || '')) return [];
+  const at = (n) => new Date(hwDate(today).getTime() + n * 86400000).toISOString().slice(0, 10);
+  const out = [{ label: 'TODAY', iso: at(0) }, { label: 'TOMORROW', iso: at(1) }];
+  for (let n = 2; n <= 5; n++) out.push({ label: HW_DAYS[hwDate(at(n)).getUTCDay()].toUpperCase(), iso: at(n) });
+  out.push({ label: '+1 WEEK', iso: at(7) });
+  return out;
+}
+
+/** "80", "1h 20m", "1h", "45m" or "1:20" into minutes: { ok, value } (value null when empty) or { ok: false, error }. */
+export function hwParseMinutes(text) {
+  const t = String(text == null ? '' : text).trim().toLowerCase();
+  if (t === '') return { ok: true, value: null };
+  let m = /^(\d+)$/.exec(t);
+  let v = null;
+  if (m) v = +m[1];
+  else if ((m = /^(\d+)\s*m(?:in)?$/.exec(t))) v = +m[1];
+  else if ((m = /^(\d+)\s*h(?:r|our)?s?(?:\s*(\d+)\s*m?(?:in)?)?$/.exec(t))) v = +m[1] * 60 + (m[2] ? +m[2] : 0);
+  else if ((m = /^(\d+):(\d{2})$/.exec(t))) v = +m[1] * 60 + +m[2];
+  if (v === null) return { ok: false, error: 'time looks like 45, 1h 20m or 1:20' };
+  if (v < 1 || v > 720) return { ok: false, error: 'time must be 1 to 720 minutes' };
+  return { ok: true, value: v };
+}
+
+/** Checks the add/edit form. Returns { error } or { value } shaped for PUT /api/homework/:id. */
+export function hwValidate(f) {
+  const title = String(f.title || '').trim();
+  if (!title) return { error: 'give it a name first' };
+  if (title.length > 120) return { error: 'the name is too long (120 at most)' };
+  const subject = String(f.subject || '').trim();
+  if (subject.length > 40) return { error: 'the class name is too long (40 at most)' };
+  const due = String(f.due || '').trim();
+  if (due && (!HW_DATE.test(due) || Number.isNaN(Date.parse(due + 'T00:00:00Z')))) return { error: 'pick a real due date' };
+  const mins = hwParseMinutes(f.minutesText);
+  if (!mins.ok) return { error: mins.error };
+  const split = f.split === null || f.split === undefined || f.split === '' ? null : Number(f.split);
+  if (split !== null && (!Number.isInteger(split) || split < 1 || split > 5)) return { error: 'splittable is 1 to 5' };
+  const note = String(f.note || '').trim();
+  if (note.length > 300) return { error: 'the note is too long (300 at most)' };
+  return { value: { title, subject: subject || null, due: due || null, minutes: mins.value, split, note: note || null } };
+}
+
+/** A new item's id (lowercase letters, digits and dashes, which is all the server takes). */
+export function hwNewId(nowMs, rnd) {
+  return 'hw-' + nowMs.toString(36) + Math.floor(rnd * 1679616).toString(36).padStart(4, '0');
+}
+
+/** The list as it will look once an item is ticked (or unticked), before the server has answered. Does not change `data`. */
+export function hwApplyTick(data, id, done, nowMs, today) {
+  const open = (data.open || []).map((i) => ({ ...i }));
+  let recent = (data.recently_done || []).map((i) => ({ ...i }));
+  if (done) {
+    const at = open.findIndex((i) => i.id === id);
+    if (at < 0) return data;
+    const [it] = open.splice(at, 1);
+    recent = [{ ...it, done: true, done_at: nowMs }, ...recent];
+  } else {
+    const at = recent.findIndex((i) => i.id === id);
+    if (at < 0) return data;
+    const [it] = recent.splice(at, 1);
+    open.push({ ...it, done: false, done_at: null, days_left: hwDaysLeft(it.due, today) });
+  }
+  return { ...data, open, recently_done: recent };
+}
+
+/** The form's starting values: blank for a new item, or an existing item's. */
+export function hwFormFor(item) {
+  if (!item) return { id: null, title: '', subject: '', due: '', minutesText: '', split: null, note: '' };
+  return { id: item.id, title: item.title || '', subject: item.subject || '', due: item.due || '', minutesText: Number.isInteger(item.minutes) ? String(item.minutes) : '', split: Number.isInteger(item.split) ? item.split : null, note: item.note || '' };
+}
