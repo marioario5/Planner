@@ -56,6 +56,7 @@ import {
   type TaskStore,
 } from './tasks';
 import { carriedKept } from './kept';
+import { HOMEWORK_KEY, HOMEWORK_NOTE_KEY, HOMEWORK_NOTE_TEXT, MAX_ITEMS, applyHomework, applyHomeworkNote, homeworkCheck, parseHomework, parseHomeworkNote, viewHomework } from './homework';
 import { COLLEGES_KEY, MAX_SCHOOLS, MAX_STEPS, SCHOOL_STATUSES, applySchools, collegesCheck, parseSchools, viewColleges } from './colleges';
 
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -538,6 +539,43 @@ const TOOLS = [
       required: ['schools'],
     },
     annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_homework',
+    description:
+      HOMEWORK_NOTE_TEXT + ' READ IT EVERY RUN (it replaces the School Tasks doc). Each open item has a title, subject (class), due date, `minutes` (his estimate) and `split` (1 one sitting to 5 splits easily).',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'set_homework',
+    description:
+      `Add, change or remove assignments (at most ${MAX_ITEMS}). An item is { id (a slug), title, subject, due (YYYY-MM-DD or null), minutes, split (1-5), note, done }. ` +
+      'An existing id takes partial updates (null clears a field); `remove` is a list of ids to delete. Mark `done` only when HE says it is done. ' +
+      'He normally manages this list himself in the app; use this only when he tells you in chat to add or change something.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,47}$' },
+              title: { type: 'string', maxLength: 120 },
+              subject: { type: ['string', 'null'], maxLength: 40 },
+              due: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
+              minutes: { type: ['integer', 'null'], minimum: 1, maximum: 720 },
+              split: { type: ['integer', 'null'], minimum: 1, maximum: 5 },
+              note: { type: ['string', 'null'], maxLength: 300 },
+              done: { type: 'boolean' },
+            },
+            required: ['id'],
+          },
+        },
+        remove: { type: 'array', items: { type: 'string' } },
+      },
+    },
   },
   {
     name: 'get_user_notes',
@@ -1431,6 +1469,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       const published = summarize(date, plan, all.filter((t) => t.plan === plan), timeZone);
       const check = await frameworkCheck(ctx, date, all);
       const colleges = date === plannerToday(timeZone, now) ? collegesCheck(parseSchools(await store.getMeta(COLLEGES_KEY)), date, all.filter((t) => t.plan === plan).map((t) => t.title)) : null;
+      const homework = date === plannerToday(timeZone, now) ? homeworkCheck(parseHomework(await store.getMeta(HOMEWORK_KEY)), date, all.filter((t) => t.plan === plan).map((t) => t.title)) : null;
       const orders = (await loadDirectives(store)).orders;
       const dayType = await dayTypeFor(ctx, date, all.filter((t) => t.plan === plan), orders);
       const planDirectives = date >= plannerToday(timeZone, now) && parsed.length > 0 ? checkDirectives(date, all.filter((t) => t.plan === plan), orders) : null; // clearing a plan is not a plan
@@ -1440,6 +1479,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
         ...(kept ? { kept, kept_note: 'These are his own checklist items. They stay in the plan and are not part of what you sent, so total = tasks you sent + kept.' } : {}),
         ...(check ? { framework_check: check } : {}),
         ...(colleges ? { colleges_check: colleges } : {}),
+        ...(homework ? { homework_check: homework } : {}),
         ...(dayType ? { day_type_check: dayType } : {}),
         ...(planDirectives && planDirectives.broken.length
           ? { directive_check: { ...planDirectives, rule: 'These standing orders are decided facts. Fix the plan so none is broken and publish it again, unless his notes for this day override one; then say so in one line.' } }
@@ -1577,6 +1617,14 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       await store.setMeta(COLLEGES_KEY, JSON.stringify(next));
       const view = viewColleges(next, plannerToday(timeZone, now), false);
       return { saved: Array.isArray(args.schools) ? args.schools.length : 0, schools: next.length, flagged: view.flagged };
+    }
+    case 'get_homework':
+      return viewHomework(parseHomework(await store.getMeta(HOMEWORK_KEY)), parseHomeworkNote(await store.getMeta(HOMEWORK_NOTE_KEY)), plannerToday(timeZone, now), (now ?? new Date()).getTime());
+    case 'set_homework': {
+      const nowMs = (now ?? new Date()).getTime();
+      const next = applyHomework(parseHomework(await store.getMeta(HOMEWORK_KEY)), args, nowMs);
+      await store.setMeta(HOMEWORK_KEY, JSON.stringify(next));
+      return { saved: next.length, flagged: viewHomework(next, parseHomeworkNote(await store.getMeta(HOMEWORK_NOTE_KEY)), plannerToday(timeZone, now), nowMs).flagged };
     }
     case 'get_user_notes':
       return viewUserNotes(await store.listUserNotes(), plannerToday(timeZone, now), args.all === true, parseFeatured(await store.getMeta(FEATURED_KEY)));
