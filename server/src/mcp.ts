@@ -15,6 +15,7 @@ import {
   unaddressed,
 } from './framework';
 import { dayTypeCheck, isCollegeDay } from './daytype';
+import { CAPACITY_KEY, ageDays, nextPlan, parseCapacityInput, parseStoredPlan, STALE_AFTER_DAYS } from './capacity-plan';
 import { capFromOrders, checkDirectives, loadDirectiveHistory, loadDirectives, parseOrders, saveDirectives, type Order } from './directives';
 import { FEATURED_KEY, MAX_ACTIVE_NOTES, MAX_FEATURED, parseFeatured, resolvedToPrune, viewUserNotes } from './user-notes';
 import { DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS, computeHabits, evaluateExperiments } from './habits';
@@ -66,7 +67,8 @@ const INSTRUCTIONS =
   'get_framework returns a short list of SUGGESTIONS from earlier planning runs about what matters over the next month; they are STRONGLY RECOMMENDED, ' +
   'so follow them by default: put work on every flagged one today unless you have a concrete reason it is wrong today, and never let one vanish by accident. ' +
   'get_user_notes returns short summaries of things he told earlier agents that are not tied to one date (context, never definitive). ' +
-  'get_directives returns the standing orders the weekly review decided: follow them as written, and set_daily_plan reports any a plan breaks (`directive_check`). Only the weekly review calls set_directives.';
+  'get_directives returns the standing orders the weekly review decided: follow them as written, and set_daily_plan reports any a plan breaks (`directive_check`). Only the weekly review calls set_directives. ' +
+  'get_capacity returns how many minutes a day can hold (typical, under load, peak) and how to stretch them; only the weekly review calls set_capacity.';
 
 const TAG_HELP =
   'school = general schoolwork; calculus3 = retired tag kept only for old history (do not use for new tasks); ' +
@@ -289,6 +291,34 @@ const TOOLS = [
         note: { type: 'string', maxLength: 500 },
       },
       required: ['orders'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+  },
+  {
+    name: 'get_capacity',
+    description:
+      'How many minutes a day of his can hold, as numbers kept on the server instead of in any prompt. For `weekday` and `weekend`: `typical` (a typical day, quiet days included: use it for a stretch with nothing due), ' +
+      '`under_load` (what he finishes on days when a lot was planned: the BASE for any day that carries deadline work) and `peak` (his best proven day: a ceiling for a real crunch, never the base). ' +
+      '`notes` say how to stretch them (how far, how many heavy days in a row, what a day must still keep). The weekly review refreshes them every week from the data and keeps the notes. ' +
+      '`measured` is the same three figures computed right now from his check-offs, so you can see whether the plan has drifted; `stale` is true when the weekly review has not refreshed the plan in over a week. ' +
+      'Make Framework reads this to size days; the daily planner may too. Read-only.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'set_capacity',
+    description:
+      'ONLY the weekly review calls this; the daily planner and Make Framework never do. Saves the capacity plan as the next version: `weekday` and/or `weekend`, each {typical, under_load, peak} in whole minutes (peak >= under_load); ' +
+      'a day type you leave out keeps its previous numbers. Take the numbers from get_capacity `measured` (and get_habits stats.capacity), rounded to the nearest 5, and move them toward the data rather than jumping on thin samples. ' +
+      '`notes` (at most 8 short strings) replaces the notes on how to stretch the numbers; keep the ones still true, drop the ones the data no longer supports. `evidence` is one line with the n.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        weekday: { type: 'object', properties: { typical: { type: 'integer' }, under_load: { type: 'integer' }, peak: { type: 'integer' } } },
+        weekend: { type: 'object', properties: { typical: { type: 'integer' }, under_load: { type: 'integer' }, peak: { type: 'integer' } } },
+        notes: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 240 } },
+        evidence: { type: 'string', maxLength: 300 },
+      },
     },
     annotations: { destructiveHint: false, idempotentHint: false },
   },
@@ -1420,6 +1450,33 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim().slice(0, 500) : null;
       const saved = await saveDirectives(store, orders, note, (now ?? new Date()).toISOString());
       return { version: saved.version, orders: saved.orders.length };
+    }
+    case 'get_capacity': {
+      const plan = parseStoredPlan(await store.getMeta(CAPACITY_KEY));
+      const today = plannerToday(timeZone, now);
+      const nowIso = (now ?? new Date()).toISOString();
+      const all = await store.listRange(shiftDate(today, -60), today);
+      const cap = computeHabits(all, timeZone, today, 60).capacity;
+      const figures = (c: typeof cap.weekday) =>
+        c ? { typical: c.median_done_minutes, under_load: c.under_load?.median_done_minutes ?? null, peak: c.peak_done_minutes, days: c.days } : null;
+      const age = ageDays(plan, nowIso);
+      return {
+        version: plan.version,
+        updated_at: plan.updated_at,
+        stale: age === null || age > STALE_AFTER_DAYS,
+        weekday: plan.weekday,
+        weekend: plan.weekend,
+        notes: plan.notes,
+        evidence: plan.evidence,
+        measured: { window_days: 60, weekday: figures(cap.weekday), weekend: figures(cap.weekend) },
+      };
+    }
+    case 'set_capacity': {
+      const input = parseCapacityInput(args);
+      const current = parseStoredPlan(await store.getMeta(CAPACITY_KEY));
+      const saved = nextPlan(current, input, (now ?? new Date()).toISOString());
+      await store.setMeta(CAPACITY_KEY, JSON.stringify(saved));
+      return { version: saved.version, weekday: saved.weekday, weekend: saved.weekend, notes: saved.notes.length };
     }
     case 'get_framework': {
       const f = await loadFramework(ctx, args.all === true);
