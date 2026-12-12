@@ -1,3 +1,4 @@
+import { dayMinute } from '../src/dates';
 import { SCHEMA_OK, type SchemaReport } from '../src/schema-check';
 import {
   TASK_EVENTS_KEPT,
@@ -45,7 +46,7 @@ export class MemoryTaskStore implements TaskStore {
       .sort((a, b) => {
         if (a.plan !== b.plan) return a.plan < b.plan ? -1 : 1;
         if ((a.start === null) !== (b.start === null)) return a.start === null ? 1 : -1;
-        if (a.start !== b.start) return (a.start ?? '') < (b.start ?? '') ? -1 : 1;
+        if (a.start !== b.start) return dayMinute(a.start ?? '00:00') - dayMinute(b.start ?? '00:00');
         return a.position - b.position;
       });
   }
@@ -251,6 +252,12 @@ export class MemoryTaskStore implements TaskStore {
 
   async getMeta(key: string): Promise<string | null> {
     return this.meta.get(key) ?? null;
+  }
+
+  async casMeta(key: string, expected: string | null, value: string): Promise<boolean> {
+    if ((this.meta.get(key) ?? null) !== expected) return false;
+    this.meta.set(key, value);
+    return true;
   }
 
   async setMeta(key: string, value: string): Promise<void> {

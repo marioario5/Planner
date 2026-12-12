@@ -8,6 +8,7 @@
 
 import { AUTO_PREFIX, expandAutoSessions, sessionMakeup, settleAutoSessions, summarizeWatch } from './watch';
 import { plannerToday, shiftDate, plannerTimeToEpoch } from './dates';
+import { updateMeta } from './meta';
 import { evaluateExperiments, finishedDays } from './habits';
 import { setExperiments, type ExperimentIO, type McpContext } from './mcp';
 import { actualMinutes, isFlagged, startDelayMinutes, completedMinutes } from './timing';
@@ -281,14 +282,17 @@ interface MusicNote {
   text: string;
 }
 
-export async function loadNotes(store: McpContext['store']): Promise<MusicNote[]> {
+function parseNotes(raw: string | null): MusicNote[] {
   try {
-    const raw = await store.getMeta(NOTES_KEY);
     const list = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(list) ? list.filter((n): n is MusicNote => !!n && typeof n.id === 'string' && typeof n.date === 'string' && typeof n.text === 'string') : [];
   } catch {
-    return [];
+    return []; // only a corrupt blob is treated as empty; a database failure in getMeta below propagates
   }
+}
+
+export async function loadNotes(store: McpContext['store']): Promise<MusicNote[]> {
+  return parseNotes(await store.getMeta(NOTES_KEY));
 }
 
 const notesIn = (notes: MusicNote[], from: string, through: string) =>
@@ -297,12 +301,14 @@ const notesIn = (notes: MusicNote[], from: string, through: string) =>
 export async function setNotes(args: Json, ctx: McpContext, today: string): Promise<Json> {
   if (!Array.isArray(args.notes) || args.notes.length === 0) throw new ValidationError('notes must be a non-empty array');
   if (args.notes.length > 20) throw new ValidationError('at most 20 notes per call');
-  let notes = await loadNotes(ctx.store);
+  const input: unknown[] = args.notes;
+  return updateMeta(ctx.store, NOTES_KEY, (raw) => {
+  let notes = parseNotes(raw);
   const saved: string[] = [];
   const deleted: string[] = [];
-  for (const raw of args.notes) {
-    if (typeof raw !== 'object' || raw === null) throw new ValidationError('each note must be an object');
-    const r = raw as Json;
+  for (const item of input) {
+    if (typeof item !== 'object' || item === null) throw new ValidationError('each note must be an object');
+    const r = item as Json;
     const id = r.id === undefined || r.id === null ? null : String(r.id);
     if (id !== null && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new ValidationError('id must be a short slug (lowercase letters, digits, dashes)');
     if (r.delete === true) {
@@ -323,8 +329,8 @@ export async function setNotes(args: Json, ctx: McpContext, today: string): Prom
     saved.push(newId);
   }
   if (notes.length > MAX_NOTES) notes = [...notes].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, MAX_NOTES);
-  await ctx.store.setMeta(NOTES_KEY, JSON.stringify(notes));
-  return { saved, deleted, notes: notes.length };
+  return { next: JSON.stringify(notes), result: { saved, deleted, notes: notes.length } };
+  });
 }
 
 function parseDays(value: unknown, fallback: number, min: number): number {
@@ -348,17 +354,17 @@ async function callMusicTool(name: string, args: Json, ctx: McpContext): Promise
   switch (name) {
     case 'get_watch_log': {
       const days = parseDays(args.days, 14, 1);
-      const from = new Date(plannerTimeToEpoch(shiftDate(today, -days), '00:00', timeZone)).toISOString();
+      const from = new Date(plannerTimeToEpoch(shiftDate(today, -days), '04:00', timeZone)).toISOString();
       return summarizeWatch(await store.listWatch(from), timeZone, today, days);
     }
     case 'get_music_sessions': {
       await settleAutoSessions(store, nowDate.getTime());
       const days = parseDays(args.days, 14, 1);
-      const sessions = await store.listMusic(new Date(plannerTimeToEpoch(shiftDate(today, -days), '00:00', timeZone)).toISOString());
+      const sessions = await store.listMusic(new Date(plannerTimeToEpoch(shiftDate(today, -days), '04:00', timeZone)).toISOString());
       // Tapping through the colors leaves stretches shorter than a minute (pink to green passes blue); they say nothing, so they are left out.
       const real = sessions.filter((s) => s.endedAt === null || Date.parse(s.endedAt) - Date.parse(s.startedAt) >= 30_000);
       const dayNotes = notesIn(await loadNotes(store), shiftDate(today, -days), today);
-      const watches = await store.listWatch(new Date(plannerTimeToEpoch(shiftDate(today, -days), '00:00', timeZone)).toISOString());
+      const watches = await store.listWatch(new Date(plannerTimeToEpoch(shiftDate(today, -days), '04:00', timeZone)).toISOString());
       return {
         window_days: days,
         note_sessions: 'A session is one sitting: videos with pauses of up to 15 minutes between them. For sessions the Firefox extension recorded, `playing_minutes` is the time a video really played and `pauses` counts the pauses of 30 seconds or more inside it (`paused_minutes` in total); `minutes` is the whole span.',

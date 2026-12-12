@@ -2,7 +2,7 @@
 // Google Doc. He adds and ticks items on the phone app or the website (REST: see homework-api.ts); the daily planner reads it with
 // get_homework, and set_daily_plan checks the plan against it (homework_check).
 
-import { ValidationError } from './tasks';
+import { ValidationError, hasWords } from './tasks';
 
 export const HOMEWORK_KEY = 'homework';
 export const HOMEWORK_NOTE_KEY = 'homework_note';
@@ -138,7 +138,7 @@ export function viewHomework(items: HomeworkItem[], note: HomeworkNote | null, t
 /** Open assignments due tomorrow or sooner (overdue included) that no block in today's plan names. */
 export function homeworkCheck(items: HomeworkItem[], today: string, planTitles: string[]) {
   const titles = planTitles.map((t) => t.toLowerCase());
-  const named = (i: HomeworkItem) => titles.some((t) => t.includes(i.title.toLowerCase()) || (i.subject !== null && t.includes(i.subject.toLowerCase())));
+  const named = (i: HomeworkItem) => titles.some((t) => hasWords(t, i.title) || (i.subject !== null && hasWords(t, i.subject)));
   const missing = items
     .filter((i) => !i.done && i.due !== null && daysBetween(today, i.due) <= FLAG_DAYS && !named(i))
     .map((i) => ({ id: i.id, title: i.title, subject: i.subject, due: i.due, days_left: daysBetween(today, i.due!), minutes: i.minutes }));

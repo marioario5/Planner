@@ -166,7 +166,7 @@ function recentVideos(rows: WatchRecord[], timeZone: string) {
 
 /** What he watches: totals, favourite channels, the hours he watches, and the recent videos. */
 export function summarizeWatch(all: WatchRecord[], timeZone: string, today: string, days: number) {
-  const from = plannerTimeToEpoch(shiftDate(today, -days), '00:00', timeZone);
+  const from = plannerTimeToEpoch(shiftDate(today, -days), '04:00', timeZone);
   const inWindow = all.filter((w) => Date.parse(w.startedAt) >= from);
   // one video can be several stretches (he paused it): it counts once it has played MIN_PLAYED_S seconds in all
   const playedIn = new Map<string, number>();

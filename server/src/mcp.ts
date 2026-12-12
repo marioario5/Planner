@@ -52,6 +52,7 @@ import {
   type TaskStore,
 } from './tasks';
 import { carriedKept } from './kept';
+import { updateMeta } from './meta';
 import { HOMEWORK_KEY, HOMEWORK_NOTE_KEY, HOMEWORK_NOTE_TEXT, MAX_ITEMS, applyHomework, applyHomeworkNote, homeworkCheck, parseHomework, parseHomeworkNote, viewHomework } from './homework';
 import { COLLEGES_KEY, MAX_SCHOOLS, MAX_STEPS, SCHOOL_STATUSES, applySchools, collegesCheck, parseSchools, viewColleges } from './colleges';
 
@@ -310,7 +311,7 @@ const TOOLS = [
     description:
       'ONLY the weekly review calls this; the daily planner and Make Framework never do. Saves the capacity plan as the next version: `weekday` and/or `weekend`, each {typical, under_load, peak} in whole minutes (peak >= under_load); ' +
       'a day type you leave out keeps its previous numbers. Take the numbers from get_capacity `measured` (and get_habits stats.capacity), rounded to the nearest 5, and move them toward the data rather than jumping on thin samples. ' +
-      '`notes` (at most 8 short strings) replaces the notes on how to stretch the numbers; keep the ones still true, drop the ones the data no longer supports. `evidence` is one line with the n.',
+      '`notes` (at most 8 short strings) replaces the notes on how to stretch the numbers (leave it out to keep the stored notes; an empty list clears them); keep the ones still true, drop the ones the data no longer supports. `evidence` is one line with the n (leave it out to keep the stored line).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1499,8 +1500,10 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       return viewHomework(parseHomework(await store.getMeta(HOMEWORK_KEY)), parseHomeworkNote(await store.getMeta(HOMEWORK_NOTE_KEY)), plannerToday(timeZone, now), (now ?? new Date()).getTime());
     case 'set_homework': {
       const nowMs = (now ?? new Date()).getTime();
-      const next = applyHomework(parseHomework(await store.getMeta(HOMEWORK_KEY)), args, nowMs);
-      await store.setMeta(HOMEWORK_KEY, JSON.stringify(next));
+      const next = await updateMeta(store, HOMEWORK_KEY, (raw) => {
+        const items = applyHomework(parseHomework(raw), args, nowMs);
+        return { next: JSON.stringify(items), result: items };
+      });
       return { saved: next.length, flagged: viewHomework(next, parseHomeworkNote(await store.getMeta(HOMEWORK_NOTE_KEY)), plannerToday(timeZone, now), nowMs).flagged };
     }
     case 'get_user_notes':
@@ -1600,7 +1603,9 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
     }
     case 'delete_task': {
       const id = parseId(args.id);
+      const doomed = await store.get(id);
       if (!(await store.remove(id))) throw new ValidationError(`no task with id ${id}`);
+      await store.logEvent({ taskId: id, title: doomed?.title ?? null, source: 'planner tool (Claude)', change: JSON.stringify({ deleted: true }) });
       return { deleted: id };
     }
     default:

@@ -16,6 +16,12 @@ export function todayIn(timeZone: string, now: Date = new Date()): string {
  */
 export const DAY_START_HOUR = 4;
 
+/** Minutes into the planner day of an HH:MM clock time: 04:00 is 0, 23:59 is 1199 and 00:00-03:59 come after it (1200-1439). */
+export function dayMinute(hhmm: string): number {
+  const m = Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  return m < DAY_START_HOUR * 60 ? m + 1440 : m;
+}
+
 /** The planner day (YYYY-MM-DD) that `now` falls in, in the given IANA time zone. */
 export function plannerToday(timeZone: string, now: Date = new Date()): string {
   return todayIn(timeZone, new Date(now.getTime() - DAY_START_HOUR * 3_600_000));

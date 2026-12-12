@@ -10,7 +10,7 @@ import { currentMode, putWatch } from './watch';
 import { runningTask } from './running';
 import { slippingSection } from './slipping';
 import { parsePrefixes, reconcile, type SyncConfig } from './sync';
-import { ValidationError, parseGym, parseMusic, parsePatch, parseRating, type Task, type TaskStore } from './tasks';
+import { ConflictError, ValidationError, parseGym, parseMusic, parsePatch, parseRating, type Task, type TaskStore } from './tasks';
 import { carriedKept } from './kept';
 
 export interface Env {
@@ -235,8 +235,10 @@ async function handleInner(
       const body = (await request.json().catch(() => {
         throw new ValidationError('body must be JSON');
       })) as Record<string, unknown>;
-      const date = resolveDate(typeof body?.date === 'string' ? body.date : null, timeZone, now);
-      if (!body || !('rating' in body)) throw new ValidationError('rating is required: 1 to 5, or null to clear');
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new ValidationError('body must be a JSON object');
+      if (body.date !== undefined && body.date !== null && typeof body.date !== 'string') throw new ValidationError('date must look like YYYY-MM-DD');
+      const date = resolveDate(body.date as string | null | undefined, timeZone, now);
+      if (!('rating' in body)) throw new ValidationError('rating is required: 1 to 5, or null to clear');
       const rating = parseRating(body.rating);
       await store.setRating(date, rating);
       return json({ date, rating });
@@ -273,11 +275,16 @@ async function handleInner(
       return json(apiView(task));
     }
     if (request.method === 'DELETE') {
-      return (await store.remove(id)) ? json({ deleted: id }) : json({ error: 'no such task' }, 404);
+      const doomed = await store.get(id);
+      if (!(await store.remove(id))) return json({ error: 'no such task' }, 404);
+      await store.logEvent({ taskId: id, title: doomed?.title ?? null, source: sourceOf(request), change: JSON.stringify({ deleted: true }) });
+      return json({ deleted: id });
     }
     return json({ error: 'method not allowed' }, 405);
   } catch (err) {
+    if (err instanceof ConflictError) return json({ error: err.message }, 409);
     if (err instanceof ValidationError) return json({ error: err.message }, 400);
+    if (err instanceof URIError) return json({ error: 'the address contains a bad %-escape' }, 400);
     console.error('request failed', err);
     return json({ error: 'internal error' }, 500);
   }

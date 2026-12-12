@@ -5,6 +5,7 @@
 // Stored as JSON in the server's key/value store (no migration), every version kept (the newest MAX_VERSIONS) so the analyzer can see its own past decisions.
 
 import { isCollegeDay } from './daytype';
+import { dayMinute } from './dates';
 import { ValidationError, type Task, type TaskStore } from './tasks';
 
 export const DIRECTIVES_KEY = 'directives';
@@ -39,7 +40,8 @@ export interface DirectiveSet {
   orders: Order[];
 }
 
-const toMin = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+/** Minutes into the planner day (04:00 = 0): 00:00-03:59 come after 23:59. */
+const toMin = dayMinute;
 
 function parseCheck(raw: unknown, id: string): OrderCheck | null {
   if (raw === undefined || raw === null) return null;
@@ -101,8 +103,8 @@ export function parseOrders(raw: unknown): Order[] {
 const empty = (): DirectiveSet => ({ version: 0, updated_at: null, note: null, orders: [] });
 
 export async function loadDirectives(store: TaskStore): Promise<DirectiveSet> {
+  const raw = await store.getMeta(DIRECTIVES_KEY); // outside the try: a database failure must not read as "no orders"
   try {
-    const raw = await store.getMeta(DIRECTIVES_KEY);
     if (!raw) return empty();
     const v = JSON.parse(raw) as DirectiveSet;
     return typeof v?.version === 'number' && Array.isArray(v.orders) ? { version: v.version, updated_at: v.updated_at ?? null, note: v.note ?? null, orders: v.orders } : empty();
@@ -112,8 +114,8 @@ export async function loadDirectives(store: TaskStore): Promise<DirectiveSet> {
 }
 
 export async function loadDirectiveHistory(store: TaskStore): Promise<DirectiveSet[]> {
+  const raw = await store.getMeta(DIRECTIVES_VERSIONS_KEY);
   try {
-    const raw = await store.getMeta(DIRECTIVES_VERSIONS_KEY);
     const list = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(list) ? (list as DirectiveSet[]) : [];
   } catch {
@@ -148,7 +150,7 @@ export function checkDirectives(date: string, planTasks: Task[], orders: Order[]
   const broken: { id: string; text: string; why: string }[] = [];
   const notes: string[] = [];
   let checked = 0;
-  const timed = planTasks.filter((t) => t.start).sort((a, b) => toMin(a.start!) - toMin(b.start!));
+  const timed = planTasks.filter((t) => t.start).sort((a, b) => dayMinute(a.start!) - dayMinute(b.start!));
   for (const o of orders) {
     if (!orderApplies(o, date) || !o.check) continue;
     checked++;

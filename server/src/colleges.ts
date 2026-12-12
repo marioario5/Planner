@@ -3,7 +3,7 @@
 // It exists on its own so a college deadline never depends on a note, the framework or a Word doc staying up to date.
 // The daily planner reads it on every run (get_colleges) and set_daily_plan checks the plan against it (colleges_check).
 
-import { ValidationError } from './tasks';
+import { ValidationError, hasWords } from './tasks';
 
 export const COLLEGES_KEY = 'colleges';
 export const MAX_SCHOOLS = 30;
@@ -196,7 +196,7 @@ export function collegesCheck(schools: School[], today: string, planTitles: stri
   const missing = flaggedSteps(schools, today).filter((f) => {
     const school = schools.find((s) => s.id === f.school_id)!;
     const names = [school.name.toLowerCase(), school.id];
-    return !titles.some((t) => names.some((n) => t.includes(n)));
+    return !titles.some((t) => names.some((n) => hasWords(t, n)));
   });
   if (missing.length === 0) return null;
   return {

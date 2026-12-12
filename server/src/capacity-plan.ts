@@ -50,11 +50,12 @@ function parseDay(raw: unknown, which: string): DayCapacity | null {
   return day;
 }
 
-export function parseCapacityInput(args: Record<string, unknown>): Omit<CapacityPlan, 'version' | 'updated_at'> {
+/** `notes` / `evidence` are undefined when the call left them out (keep the stored ones), a value (even [] or null) when it gave them. */
+export function parseCapacityInput(args: Record<string, unknown>): Omit<CapacityPlan, 'version' | 'updated_at' | 'notes' | 'evidence'> & { notes?: string[]; evidence?: string | null } {
   const weekday = parseDay(args.weekday, 'weekday');
   const weekend = parseDay(args.weekend, 'weekend');
   if (!weekday && !weekend) throw new ValidationError('give at least one of weekday or weekend');
-  let notes: string[] = [];
+  let notes: string[] | undefined;
   if (args.notes !== undefined && args.notes !== null) {
     if (!Array.isArray(args.notes) || args.notes.length > MAX_NOTES) throw new ValidationError(`notes must be a list of at most ${MAX_NOTES} short strings`);
     notes = args.notes.map((n) => {
@@ -62,7 +63,7 @@ export function parseCapacityInput(args: Record<string, unknown>): Omit<Capacity
       return n.trim().slice(0, NOTE_MAX);
     });
   }
-  const evidence = typeof args.evidence === 'string' && args.evidence.trim() ? args.evidence.trim().slice(0, EVIDENCE_MAX) : null;
+  const evidence = args.evidence === undefined ? undefined : typeof args.evidence === 'string' && args.evidence.trim() ? args.evidence.trim().slice(0, EVIDENCE_MAX) : null;
   return { weekday, weekend, notes, evidence };
 }
 
@@ -90,8 +91,9 @@ export function nextPlan(current: CapacityPlan, input: ReturnType<typeof parseCa
     updated_at: nowIso,
     weekday: input.weekday ?? current.weekday,
     weekend: input.weekend ?? current.weekend,
-    notes: input.notes,
-    evidence: input.evidence,
+    // Omitted notes / evidence keep what was stored; only an explicit value (even an empty list) replaces it.
+    notes: input.notes ?? current.notes,
+    evidence: input.evidence === undefined ? current.evidence : input.evidence,
   };
 }
 

@@ -279,6 +279,8 @@ export interface TaskStore {
   listFrameworkLog(limit: number): Promise<FrameworkLogEntry[]>;
   getMeta(key: string): Promise<string | null>;
   setMeta(key: string, value: string): Promise<void>;
+  /** Compare-and-set: writes `value` only if the key still holds `expected` (null = the key does not exist). Returns false if someone else wrote first. */
+  casMeta(key: string, expected: string | null, value: string): Promise<boolean>;
   /** Saves a new version of the habit notes and returns it. Older versions beyond the last 10 are dropped. */
   saveHabitNotes(text: string): Promise<HabitNotes>;
   /** The latest habit notes, or a specific version; null if none. */
@@ -301,6 +303,17 @@ export interface TaskStore {
 }
 
 export class ValidationError extends Error {}
+
+/** True when `phrase` appears in `text` as whole words (case-insensitive), so "mit" is not found in "Submit essay". */
+export function hasWords(text: string, phrase: string): boolean {
+  const p = phrase.trim().toLowerCase();
+  if (!p) return false;
+  const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}($|[^\\p{L}\\p{N}])`, 'u').test(text.toLowerCase());
+}
+
+/** A read-modify-write kept losing to concurrent writers; the caller can simply try again (HTTP 409). */
+export class ConflictError extends ValidationError {}
 
 const MAX_TITLE = 200;
 const MAX_NOTES = 1000;

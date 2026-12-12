@@ -36,6 +36,19 @@ describe('capacity plan through the MCP endpoint', () => {
     expect(got.measured).toMatchObject({ window_days: 60, weekday: null, weekend: null }); // no check-offs in this store
   });
 
+  it('keeps the stored notes and evidence when a refresh omits them, and clears them only when given []', async () => {
+    const store = new MemoryTaskStore();
+    await call(store, 'set_capacity', { weekday: { typical: 80, under_load: 100, peak: 150 }, notes: ['keep me'], evidence: 'n=9' });
+    await call(store, 'set_capacity', { weekday: { typical: 85, under_load: 105, peak: 150 } });
+    let got = (await call(store, 'get_capacity')).data;
+    expect(got.notes).toEqual(['keep me']);
+    expect(got.evidence).toBe('n=9');
+    await call(store, 'set_capacity', { weekday: { typical: 85, under_load: 105, peak: 150 }, notes: [] });
+    got = (await call(store, 'get_capacity')).data;
+    expect(got.notes).toEqual([]);
+    expect(got.evidence).toBe('n=9');
+  });
+
   it('flags a plan the weekly review has not refreshed in over a week', async () => {
     const store = new MemoryTaskStore();
     await call(store, 'set_capacity', { weekday: { typical: 80, under_load: 100, peak: 150 } });

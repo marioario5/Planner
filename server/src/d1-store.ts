@@ -77,6 +77,11 @@ function toTask(row: Row): Task {
   };
 }
 
+/** True only for "table/column not found": the expected case before a migration is applied. Anything else is a real failure. */
+export function isMissingSchema(err: unknown): boolean {
+  return /no such (table|column)/i.test(err instanceof Error ? err.message : String(err));
+}
+
 const newId = () => crypto.randomUUID().slice(0, 8);
 
 const INSERT = `INSERT INTO tasks
@@ -91,7 +96,7 @@ export class D1TaskStore implements TaskStore {
       .prepare(
         // Timed tasks in clock order, untimed last, then the order Claude listed them.
         `SELECT * FROM tasks WHERE date = ?
-         ORDER BY plan, start_time IS NULL, start_time, position, created_at`,
+         ORDER BY plan, start_time IS NULL, start_time < '04:00', start_time, position, created_at`,
       )
       .bind(date)
       .all<Row>();
@@ -102,7 +107,7 @@ export class D1TaskStore implements TaskStore {
     const { results } = await this.db
       .prepare(
         `SELECT * FROM tasks WHERE date >= ? AND date <= ?
-         ORDER BY date, plan, start_time IS NULL, start_time, position, created_at`,
+         ORDER BY date, plan, start_time IS NULL, start_time < '04:00', start_time, position, created_at`,
       )
       .bind(from, to)
       .all<Row>();
@@ -308,8 +313,9 @@ export class D1TaskStore implements TaskStore {
         .bind(limit)
         .all<{ id: number; at: string; task_id: string | null; title: string | null; source: string; change: string }>();
       return results.map((r) => ({ id: r.id, at: r.at, taskId: r.task_id, title: r.title, source: r.source, change: r.change }));
-    } catch {
-      return []; // table not migrated yet
+    } catch (err) {
+      if (isMissingSchema(err)) return []; // table not migrated yet
+      throw err; // a transient failure must fail the request, not look like "nothing there"
     }
   }
 
@@ -331,8 +337,9 @@ export class D1TaskStore implements TaskStore {
         .bind(fromIso)
         .all<{ id: string; started_at: string; ended_at: string | null }>();
       return results.map((r) => ({ id: r.id, startedAt: r.started_at, endedAt: r.ended_at }));
-    } catch {
-      return []; // table not migrated yet
+    } catch (err) {
+      if (isMissingSchema(err)) return []; // table not migrated yet
+      throw err; // a transient failure must fail the request, not look like "nothing there"
     }
   }
 
@@ -354,8 +361,9 @@ export class D1TaskStore implements TaskStore {
         .bind(fromIso)
         .all<{ id: string; started_at: string; ended_at: string | null; mode: string }>();
       return results.map((r) => ({ id: r.id, startedAt: r.started_at, endedAt: r.ended_at, mode: (r.mode === 'lecture' ? 'lecture' : 'browsing') as MusicMode }));
-    } catch {
-      return []; // table not migrated yet
+    } catch (err) {
+      if (isMissingSchema(err)) return []; // table not migrated yet
+      throw err; // a transient failure must fail the request, not look like "nothing there"
     }
   }
 
@@ -381,8 +389,9 @@ export class D1TaskStore implements TaskStore {
         id: r.id, sessionId: r.session_id, videoId: r.video_id, title: r.title, channel: r.channel, durationS: r.duration_s,
         startedAt: r.started_at, endedAt: r.ended_at, watchedS: r.watched_s, mode: (r.mode === 'lecture' ? 'lecture' : 'browsing') as MusicMode,
       }));
-    } catch {
-      return []; // table not migrated yet
+    } catch (err) {
+      if (isMissingSchema(err)) return []; // table not migrated yet
+      throw err; // a transient failure must fail the request, not look like "nothing there"
     }
   }
 
@@ -405,8 +414,9 @@ export class D1TaskStore implements TaskStore {
         result: r.result,
         updatedAt: r.updated_at,
       }));
-    } catch {
-      return []; // table not migrated yet
+    } catch (err) {
+      if (isMissingSchema(err)) return []; // table not migrated yet
+      throw err; // a transient failure must fail the request, not look like "nothing there"
     }
   }
 
@@ -552,6 +562,14 @@ export class D1TaskStore implements TaskStore {
   async getMeta(key: string): Promise<string | null> {
     const row = await this.db.prepare('SELECT value FROM framework_meta WHERE key = ?').bind(key).first<{ value: string }>();
     return row?.value ?? null;
+  }
+
+  async casMeta(key: string, expected: string | null, value: string): Promise<boolean> {
+    const result =
+      expected === null
+        ? await this.db.prepare('INSERT INTO framework_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').bind(key, value).run()
+        : await this.db.prepare('UPDATE framework_meta SET value = ? WHERE key = ? AND value = ?').bind(value, key, expected).run();
+    return result.meta.changes > 0;
   }
 
   async setMeta(key: string, value: string): Promise<void> {

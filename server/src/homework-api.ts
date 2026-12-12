@@ -8,6 +8,7 @@
 import { plannerToday } from './dates';
 import { HOMEWORK_KEY, HOMEWORK_NOTE_KEY, applyHomework, applyHomeworkNote, parseHomework, parseHomeworkNote, viewHomework } from './homework';
 import type { McpContext } from './mcp';
+import { updateMeta } from './meta';
 import { ValidationError } from './tasks';
 
 export const isHomeworkPath = (path: string) => path === '/api/homework' || path.startsWith('/api/homework/') || path === '/api/homework-note';
@@ -32,20 +33,23 @@ export async function handleHomeworkApi(request: Request, path: string, ctx: Mcp
   if (path === '/api/homework-note') {
     if (request.method !== 'PUT') return { status: 405, body: { error: 'method not allowed' } };
     const note = applyHomeworkNote((await body()).text, nowMs);
-    await store.setMeta(HOMEWORK_NOTE_KEY, note ? JSON.stringify(note) : '');
+    await store.setMeta(HOMEWORK_NOTE_KEY, note ? JSON.stringify(note) : ''); // a single whole-value replace: nothing to merge
     return { status: 200, body: await view() };
   }
   const id = decodeURIComponent(path.slice('/api/homework/'.length));
-  const items = parseHomework(await store.getMeta(HOMEWORK_KEY));
   if (request.method === 'DELETE') {
-    if (!items.some((i) => i.id === id)) return { status: 404, body: { error: 'no such assignment' } };
-    await store.setMeta(HOMEWORK_KEY, JSON.stringify(applyHomework(items, { remove: [id] }, nowMs)));
+    const found = await updateMeta(store, HOMEWORK_KEY, (raw) => {
+      const items = parseHomework(raw);
+      if (!items.some((i) => i.id === id)) return { next: raw ?? '', result: false };
+      return { next: JSON.stringify(applyHomework(items, { remove: [id] }, nowMs)), result: true };
+    });
+    if (!found) return { status: 404, body: { error: 'no such assignment' } };
     return { status: 200, body: await view() };
   }
   if (request.method !== 'PUT') return { status: 405, body: { error: 'method not allowed' } };
   const fields = await body();
   const entry: Record<string, unknown> = { id };
   for (const k of ['title', 'subject', 'due', 'minutes', 'split', 'note', 'done']) if (fields[k] !== undefined) entry[k] = fields[k];
-  await store.setMeta(HOMEWORK_KEY, JSON.stringify(applyHomework(items, { items: [entry] }, nowMs)));
+  await updateMeta(store, HOMEWORK_KEY, (raw) => ({ next: JSON.stringify(applyHomework(parseHomework(raw), { items: [entry] }, nowMs)), result: null }));
   return { status: 200, body: await view() };
 }
