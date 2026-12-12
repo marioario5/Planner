@@ -9,22 +9,13 @@ import 'printer_painter.dart';
 import 'tasks_service.dart';
 import 'gym_tracker.dart';
 import 'verse.dart';
-import 'dart:async';
+import 'homework_screen.dart';
+import 'homework_model.dart' show flaggedCount;
+import 'homework_service.dart';
+import 'palette.dart';
 
-const Color cPaper       = Color(0xFFFFF8EE);
-const Color cPaperShadow = Color(0xFFEDE0CC);
-const Color cInk         = Color(0xFF2D1B00);
-const Color cInkLight    = Color(0xFF5C3D1E);
-const Color cRose        = Color(0xFFE8A0A0);
-const Color cSage        = Color(0xFF8BAF7C);
-const Color cAmber       = Color(0xFFD4A843);
-const Color cTeal        = Color(0xFF6C8EBF);
-const Color cLavender    = Color(0xFF9C7BBC );
-const Color cPlum       = Color(0xFFB5838D);
-const Color cStone      = Color(0xFFA39A8B);
-const Color cFlag        = Color(0xFFF2C94C);
-const Color cBg          = Color(0xFFC8B89A);
-const Color cBgDark      = Color(0xFFA8966E);
+export 'palette.dart';
+import 'dart:async';
 
 Color tagColor(TaskTag tag) {
   switch (tag) {
@@ -40,13 +31,7 @@ Color tagColor(TaskTag tag) {
 
 TextStyle _px(double size, Color color,
         {double height = 1.8, double? letterSpacing, TextDecoration? decoration}) =>
-    GoogleFonts.pressStart2p(
-        fontSize: size,
-        color: color,
-        height: height,
-        letterSpacing: letterSpacing,
-        decoration: decoration,
-        decorationColor: color);
+    px(size, color, height: height, letterSpacing: letterSpacing, decoration: decoration);
 
 /// A checklist line: "[ ] item", "- [ ] item" or "* [ ] item".
 final _checkRe = RegExp(r'^\s*(?:[-*]\s*)?\[[ xX]?\]\s+(.*)$');
@@ -201,7 +186,52 @@ class _PlannerScreenState extends State<PlannerScreen>
     await _gym.flush(); // anything recorded while offline last time
     await _music.sync();
     if (mounted) setState(() {});
+    await _refreshHomeworkBadge();
   }
+
+  /// How many assignments are due tomorrow or sooner, for the badge on the assignments button. Quiet when offline.
+  int _hwFlagged = 0;
+
+  Future<void> _refreshHomeworkBadge() async {
+    if (!TasksService.isConfigured) return;
+    try {
+      final snap = await const HomeworkService().fetch();
+      if (mounted) setState(() => _hwFlagged = flaggedCount(snap.open, snap.today));
+    } catch (_) {
+      // offline: keep whatever the badge showed
+    }
+  }
+
+  Future<void> _openAssignments() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeworkScreen()));
+    _refreshHomeworkBadge();
+  }
+
+  Widget _assignmentsButton() => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: GestureDetector(
+          key: const Key('assignments-button'),
+          behavior: HitTestBehavior.opaque,
+          onTap: _openAssignments,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            decoration: BoxDecoration(color: cPaper, border: Border.all(color: cInk, width: 2)),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text('ASSIGNMENTS', style: _px(6, cInk, letterSpacing: 0.5, height: 1.4)),
+              if (_hwFlagged > 0) ...[
+                const SizedBox(width: 10),
+                Container(
+                  key: const Key('assignments-badge'),
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  color: const Color(0xFFB5483D),
+                  child: Text('$_hwFlagged DUE', style: _px(5, cPaper, height: 1.2)),
+                ),
+              ],
+            ]),
+          ),
+        ),
+      );
 
   Future<void> _loadConnection() async {
     await TasksService.load();
@@ -657,6 +687,7 @@ class _PlannerScreenState extends State<PlannerScreen>
                 const SizedBox(height: 8),
               ],
               _sectionButtons(),
+              _assignmentsButton(),
               _gymButton(),
               _loading
                 ? Center(
