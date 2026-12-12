@@ -1,33 +1,29 @@
 // Two-way mirror of check-offs between the planner and the progress site.
 //
-// A task opts in by carrying a `siteKey` (the site's task id, e.g. "calc3-t12").
+// A task opts in by carrying a `siteKey` (the site's task id).
 // For each such task the newest change wins, the same rule the site uses between
 // its own devices: the planner stamps every toggle (`doneAt`), the site stamps
 // every entry, and whichever timestamp is strictly newer is applied to the other
 // side. Unticking syncs too. Everything here is best effort: if the site can't be
 // reached the planner keeps working, and the next reconcile catches up.
 
-import type { CalcSource } from './calc-source';
-import { rowsOf, type SiteClient, type SiteReset } from './firebase';
+import { rowsOf, type SiteClient } from './firebase';
 import type { Task, TaskStore } from './tasks';
 
-export const DEFAULT_PREFIXES = ['calc3-'];
+/** With no prefixes configured nothing is mirrored. */
+export const DEFAULT_PREFIXES: string[] = [];
 
 export interface SyncConfig {
   site: SiteClient;
   prefixes: string[];
-  /** Resets of the site's plan (see SiteReset); the client already applies them, this is for reporting. */
-  resets?: SiteReset[];
-  /** Reads the site's own Calc 3 schedule from its public page (cached). Absent = the feature is off (as in tests, which never use the network). */
-  calcSource?: () => Promise<CalcSource | null>;
-}
+  }
 
 export function parsePrefixes(value: string | undefined): string[] {
   const list = (value ?? '')
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
-  return list.length ? list : DEFAULT_PREFIXES;
+  return list.length ? list : [...DEFAULT_PREFIXES];
 }
 
 export function isSyncable(siteKey: string | null, prefixes: string[]): siteKey is string {

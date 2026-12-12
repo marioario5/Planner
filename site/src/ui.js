@@ -703,6 +703,7 @@
       metaKids.push(h('span', { class: 'kind' }, (n.kind || '').toUpperCase()));
       metaKids.push(h('span', {}, 'noted ' + noteDate(n.noted_on)));
       if (n.featured) metaKids.push(h('span', { class: 'star' }, '★ THE SCHEDULER SEES THIS'));
+      else if (n.new) metaKids.push(h('span', { class: 'star' }, '★ THE SCHEDULER SEES THIS (NEW)'));
       if (n.stale) metaKids.push(h('span', { class: 'stale' }, 'may be out of date'));
     } else {
       metaKids.push(h('span', { class: 'kind' }, noteDate(n.date)));
@@ -785,8 +786,8 @@
       var active = notes.planner.notes || [];
       var resolved = (notes.planner.resolved || []).map(function (n) { return Object.assign({ __resolved: true }, n); });
       if (!active.length) list.push(h('div', { class: 'nempty' }, 'no notes yet'));
-      var picked = active.filter(function (n) { return n.featured; });
-      var rest = active.filter(function (n) { return !n.featured; });
+      var picked = active.filter(function (n) { return n.featured || n.new; });
+      var rest = active.filter(function (n) { return !n.featured && !n.new; });
       if (picked.length) { list.push(h('div', { class: 'nlead' }, 'THE SCHEDULER SEES THESE (' + picked.length + ')')); picked.forEach(function (n) { list.push(noteCard(n, false)); }); }
       if (rest.length) { list.push(h('div', { class: 'nlead' }, picked.length ? 'KEPT, READ BY THE WEEKLY REVIEW (' + rest.length + ')' : 'YOUR NOTES (' + rest.length + ')')); rest.forEach(function (n) { list.push(noteCard(n, false)); }); }
       if (resolved.length) {

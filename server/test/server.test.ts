@@ -146,7 +146,6 @@ describe('mcp protocol', () => {
       'list_tasks',
       'get_history',
       'get_server_status',
-      'get_site_progress',
       'get_gym_sessions',
       'add_gym_session',
       'get_directives',
@@ -772,7 +771,7 @@ describe('framework: suggestions, deferrals and the publish check', () => {
     expect(f.note_to_you).toContain('FOLLOW THE FRAMEWORK BY DEFAULT');
     expect(f.counts.open).toBe(0);
     expect(f.review_due).toBe(true);
-    expect(f.review_hint).toContain('your call how much');
+    expect(f.review_hint).toContain('Framework check');
   });
 
   it('says in its tool descriptions that these are strongly recommended and followed by default', async () => {

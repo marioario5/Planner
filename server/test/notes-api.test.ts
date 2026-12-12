@@ -47,6 +47,16 @@ describe('the website notes API: planner notes', () => {
     expect(notes.find((n: any) => n.id === 'one').featured).toBe(false);
   });
 
+  it('marks a note written after the weekly pick as new, so the website can say the scheduler sees it', async () => {
+    const { call, store } = setup();
+    await call('PUT', '/api/notes/old', { kind: 'fact', text: 'before the pick' });
+    await store.setMeta('featured_notes', JSON.stringify({ ids: [], set_on: '2026-12-04', set_at: new Date(now.getTime() + 60_000).toISOString(), note: null }));
+    await call('PUT', '/api/notes/fresh', { kind: 'preference', text: 'after the pick' }); // handled "now", i.e. before the pick moment
+    expect((await call('GET', '/api/notes')).body.notes.map((n: any) => [n.id, n.featured, n.new === true])).toEqual(expect.arrayContaining([['old', false, false], ['fresh', false, false]]));
+    await store.setMeta('featured_notes', JSON.stringify({ ids: [], set_on: '2026-12-04', set_at: new Date(now.getTime() - 60_000).toISOString(), note: null }));
+    expect((await call('GET', '/api/notes')).body.notes.find((n: any) => n.id === 'fresh').new).toBe(true);
+  });
+
   it('refuses bad input with a 400 and needs the token', async () => {
     const { call } = setup();
     expect((await call('PUT', '/api/notes/x1', { kind: 'opinion', text: 'x' })).status).toBe(400);

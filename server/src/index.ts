@@ -1,8 +1,7 @@
 import { bearerMatches, tokenConfigured, tokenMatches } from './auth';
 import { D1TaskStore } from './d1-store';
 import { plannerToday, resolveDate } from './dates';
-import { isCalcRestDay, loadCalcSource } from './calc-source';
-import { FirebaseSite, parseResets } from './firebase';
+import { FirebaseSite } from './firebase';
 import { handleMcpPost } from './mcp';
 import { handleMusicMcpPost } from './music';
 import { handleHomeworkApi, isHomeworkPath } from './homework-api';
@@ -25,12 +24,8 @@ export interface Env {
   PLANNER_TZ?: string;
   /** The progress site's Firebase state URL. Set with `wrangler secret put FIREBASE_STATE_URL`; unset = no site sync. */
   FIREBASE_STATE_URL?: string;
-  /** Comma-separated site task id prefixes to mirror. Default `calc3-`. */
+  /** Comma-separated site task id prefixes to mirror. Default none: nothing is mirrored. */
   SYNC_PREFIXES?: string;
-  /** Resets of the site's plan, "prefix:epochMs" comma separated, e.g. "calc3-:1792347017018". Older check marks under the prefix are ignored. */
-  SYNC_RESET_BEFORE?: string;
-  /** The progress site's public page, read for its Calc 3 schedule. Default: the college-plan repo's index.html. */
-  PLAN_SOURCE_URL?: string;
   /** Comma-separated web origins allowed to call /api from a browser (the planner website). Default: the GitHub Pages site. */
   ALLOWED_ORIGINS?: string;
 }
@@ -253,7 +248,7 @@ async function handleInner(
       const [own, info, rating] = await Promise.all([store.list(date), store.getDayInfo(date), store.getRating(date)]);
       await reconcile(store, own, sync); // pull in anything he ticked on the site
       const isToday = date === plannerToday(timeZone, now);
-      const slip = isToday ? await slippingSection(store, date, own, await isCalcRestDay(sync, date)) : null;
+      const slip = isToday ? await slippingSection(store, date, own) : null;
       const tasks = [...own, ...(await carriedKept(store, date, timeZone))]; // his checklist items from earlier days that are still due
       return json({
         date,
@@ -299,14 +294,7 @@ export function sourceOf(request: Request): string {
 
 function syncFromEnv(env: Env): SyncConfig | undefined {
   if (!env.FIREBASE_STATE_URL) return undefined;
-  const resets = parseResets(env.SYNC_RESET_BEFORE);
-  const planSourceUrl = env.PLAN_SOURCE_URL || undefined;
-  const calcSource = () => loadCalcSource(planSourceUrl);
-  const fromSite = async () => {
-    const src = await calcSource();
-    return src?.resetAt ? [{ prefix: 'calc3-', ms: src.resetAt }] : [];
-  };
-  return { site: new FirebaseSite(env.FIREBASE_STATE_URL, 5000, resets, fromSite), prefixes: parsePrefixes(env.SYNC_PREFIXES), resets, calcSource };
+  return { site: new FirebaseSite(env.FIREBASE_STATE_URL), prefixes: parsePrefixes(env.SYNC_PREFIXES) };
 }
 
 export default {

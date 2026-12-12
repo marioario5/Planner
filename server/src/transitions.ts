@@ -1,6 +1,6 @@
 // What he does BETWEEN blocks: how long he rests before and after each subject, which subject tends to follow which, and how
 // often the day's order changes. This is the holistic view the per-subject lateness figures cannot give ("he always takes a big
-// break before Calc 3", "after PCB he goes straight into the next block").
+// break before SAT", "after PCB he goes straight into the next block").
 //
 // The gap is the time from finishing one work block to pressing Start on the next, in the order he really did them. A meal or
 // errand in between counts as part of the gap (that is what a break is). Only blocks with a trustworthy tick and a Start press on

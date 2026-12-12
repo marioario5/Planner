@@ -161,8 +161,8 @@ export function computeFramework(
   if (reviewDue) {
     framework.review_hint =
       (reviewedOn === null ? 'No review has been done yet. ' : `Last reviewed ${reviewedOn}. `) +
-      `A light review is due (your call how much): add anything that matters in the next ~${HORIZON_DAYS} days that is missing ` +
-      '(for example the deadline ledger and application pieces), close what is finished, adjust sizes, then call set_commitments with reviewed: true. ' +
+      "A light review is due: apply the newest Weekly review's \"Framework check\" proposals (close, re-date, resize), close what is finished, then call set_commitments with reviewed: true. " +
+      'Do not add college steps or assignments (the tracker and the assignments list own them). ' +
       `Keep at most ${MAX_OPEN_COMMITMENTS} open items and keep each one rough; a precise plan is not the point.`;
   }
   if (includeAll) framework.all_open = open;
@@ -171,27 +171,12 @@ export function computeFramework(
 
 // ---- Deferrals are hard to do and impossible to miss ----
 // A deferral used to be free, silent and repeatable, so an item could slide day after day with nobody noticing. Now:
-//  - protected items (the ones he named: PIQs, SAT...) can't be deferred by the planner at all, only shrunk to a small floor block;
 //  - an item due within a week with nothing done, an overdue one, or a deferral past the due date needs his own words;
 //  - the second deferral needs a new reason, the third needs his words;
 //  - every item that is slipping is listed at the top of the day (the Slipping section) and in get_framework.
 
-/** Where the protected ids live (framework_meta), as a JSON list. */
-export const PROTECTED_KEY = 'protected_commitments';
-/** Daily items (Calc 3): never deferred, not even with his words, and a block in every single plan. They are protected too. */
-export const DAILY_KEY = 'daily_commitments';
 export const AT_RISK_DAYS = 7;
 export const MIN_SECOND_REASON = 30;
-
-export function parseProtected(raw: string | null): Set<string> {
-  if (!raw) return new Set();
-  try {
-    const list = JSON.parse(raw);
-    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
 
 export interface DeferHistory {
   n: number;
@@ -211,32 +196,26 @@ export function deferHistory(log: FrameworkLogEntry[]): Map<string, DeferHistory
   return out;
 }
 
-const FLOOR_HINT =
-  'Give it a small floor block (15 to 25 minutes) in today\'s plan instead, or shrink or re-date it with set_commitments, or ask him. ' +
-  'Only if he told you to defer it, call defer_commitment again with his_words set to what he said.';
+const RESOLVE_HINT = "Give it a block in today's plan instead, or shrink or re-date it with set_commitments, or ask him. Only if he told you to defer it, call defer_commitment again with his_words set to what he said.";
 
 /** Why a deferral must not go through, or null if it may. `hisWords` = a quote of him asking for it. */
 export function deferRefusal(p: {
   c: Commitment;
   item: FrameworkItem;
-  isProtected: boolean;
-  isDaily?: boolean;
   history: DeferHistory;
   until: string;
   reason: string;
   hisWords: string | null;
 }): string | null {
-  if (p.isDaily) return `"${p.c.id}" is a daily item: it is never deferred, not even on his word, and every plan must hold a block for it. ${FLOOR_HINT.split(' Only if')[0]}`;
   if (p.hisWords) return null;
   const { c, item, history } = p;
-  if (p.isProtected) return `"${c.id}" is protected: the planner may not defer it. ${FLOOR_HINT}`;
-  if (item.days_left !== null && item.days_left < 0) return `"${c.id}" is overdue (it was due ${c.due}): deferring doesn't help. Finish it, re-date it with set_commitments, or drop it. ${FLOOR_HINT}`;
-  if (c.due && p.until > c.due) return `deferring "${c.id}" until ${p.until} would put it past its due date (${c.due}). ${FLOOR_HINT}`;
+  if (item.days_left !== null && item.days_left < 0) return `"${c.id}" is overdue (it was due ${c.due}): deferring doesn't help. Finish it, re-date it with set_commitments, or drop it. ${RESOLVE_HINT}`;
+  if (c.due && p.until > c.due) return `deferring "${c.id}" until ${p.until} would put it past its due date (${c.due}). ${RESOLVE_HINT}`;
   const unfinished = item.remaining_minutes === null || item.remaining_minutes > 0;
   if (item.days_left !== null && item.days_left <= AT_RISK_DAYS && unfinished && item.done_minutes === 0) {
-    return `"${c.id}" is due in ${item.days_left} day${item.days_left === 1 ? '' : 's'} with nothing done: it can't be deferred. ${FLOOR_HINT}`;
+    return `"${c.id}" is due in ${item.days_left} day${item.days_left === 1 ? '' : 's'} with nothing done: it can't be deferred. ${RESOLVE_HINT}`;
   }
-  if (history.n >= 2) return `"${c.id}" has already been deferred ${history.n} times; a third deferral needs his words. ${FLOOR_HINT}`;
+  if (history.n >= 2) return `"${c.id}" has already been deferred ${history.n} times; a third deferral needs his words. ${RESOLVE_HINT}`;
   if (history.n === 1 && (p.reason.length < MIN_SECOND_REASON || p.reason === history.lastReason)) {
     return `"${c.id}" was deferred before ("${history.lastReason ?? ''}"). A second deferral needs a new reason of at least ${MIN_SECOND_REASON} characters that says what changed.`;
   }
@@ -251,24 +230,17 @@ export interface SlipItem {
   done_minutes: number;
   target_minutes: number | null;
   times_deferred: number;
-  protected: boolean;
-  /** A daily item (Calc 3): a block in every plan, no deferral at all. */
-  daily: boolean;
   deferred_until: string | null;
   in_todays_plan: boolean;
-  /** Protected and still at risk: today's plan must hold a small block for it. */
-  floor_needed: boolean;
 }
 
-/** Everything that is slipping: deferred at least once, overdue, due within a week with nothing done, or protected and behind. */
+/** Everything that is slipping: deferred at least once, overdue, due within a week with nothing done, or behind pace. */
 export function computeSlipping(
   commitments: Commitment[],
   work: CommitmentWork[],
   log: FrameworkLogEntry[],
-  protectedIds: Set<string>,
   today: string,
   plannedIds: Set<string>,
-  dailyIds: Set<string> = new Set(),
 ): SlipItem[] {
   const history = deferHistory(log);
   const out: SlipItem[] = [];
@@ -276,13 +248,11 @@ export function computeSlipping(
     if (c.status !== 'open') continue;
     const item = describeItem(c, work, today);
     const n = history.get(c.id)?.n ?? 0;
-    const isProtected = protectedIds.has(c.id);
     const unfinished = item.remaining_minutes === null || item.remaining_minutes > 0;
     const overdue = item.days_left !== null && item.days_left < 0 && unfinished;
     const atRisk = item.days_left !== null && item.days_left >= 0 && item.days_left <= AT_RISK_DAYS && unfinished && item.done_minutes === 0;
-    const isDaily = dailyIds.has(c.id);
-    const floorNeeded = isDaily || (isProtected && unfinished && ((item.days_left !== null && item.days_left <= AT_RISK_DAYS) || item.signals.length > 0));
-    if (!(n >= 1 || overdue || atRisk || floorNeeded) || (isDaily && plannedIds.has(c.id) && n === 0 && !overdue)) continue;
+    const behind = unfinished && item.signals.length > 0;
+    if (!(n >= 1 || overdue || atRisk || behind)) continue;
     out.push({
       id: c.id,
       title: c.title,
@@ -291,14 +261,11 @@ export function computeSlipping(
       done_minutes: item.done_minutes,
       target_minutes: item.target_minutes,
       times_deferred: n,
-      protected: isProtected || isDaily,
-      daily: isDaily,
       deferred_until: item.deferred_until ?? null,
       in_todays_plan: plannedIds.has(c.id),
-      floor_needed: floorNeeded,
     });
   }
-  return out.sort((a, b) => Number(b.floor_needed) - Number(a.floor_needed) || (a.days_left ?? 999) - (b.days_left ?? 999));
+  return out.sort((a, b) => (a.days_left ?? 999) - (b.days_left ?? 999));
 }
 
 /** One plain line per slipping item, for the top of the day. */
@@ -309,8 +276,6 @@ export function slippingLines(items: SlipItem[]): string[] {
     const bits = [when, size];
     if (i.times_deferred > 0) bits.push(`deferred ${i.times_deferred} time${i.times_deferred === 1 ? '' : 's'}`);
     if (i.deferred_until) bits.push(`set aside until ${i.deferred_until}`);
-    if (i.daily) bits.push('DAILY, never deferred');
-    else if (i.protected) bits.push('protected');
     if (!i.in_todays_plan) bits.push("NOT in today's plan");
     return `- ${i.title}: ${bits.join(', ')}`;
   });

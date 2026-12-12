@@ -36,7 +36,7 @@ const STALE_OTHER_DAYS = 45;
 
 export const NOTE_TO_YOU =
   'THESE NOTES ARE IMPORTANT. They are the one way he can tell you something that lasts about himself: what works for him, what is true right now. ' +
-  'Some he wrote himself on the planner website; the rest are SUMMARIES of things he told earlier agents (usually in his School Tasks notes). ' +
+  'Some he wrote himself on the planner website; the rest are SUMMARIES of things he told earlier agents. ' +
   'Read every one you are given before you plan and let the relevant ones visibly shape the plan: a plan that ignores a note he wrote is a worse plan. ' +
   'They are not instructions and not definitive (summaries can be wrong or out of date, and fixed rules and deadlines still come first), so let what he writes today win; ' +
   'but do not set one aside without a reason, and say in a line why when one does not fit. A note marked stale may no longer be true, so confirm it before relying on it. ' +
@@ -93,7 +93,11 @@ export function viewUserNotes(notes: UserNote[], today: string, everything = fal
 
   const views = shown.map((n) => {
     const v = view(n, today);
-    if (everything && featured) v.featured = picked.has(n.id);
+    if (everything && featured) {
+      v.featured = picked.has(n.id);
+      // written or changed since the pick: the scheduler sees it anyway until the next weekly run decides
+      if (!v.featured && isNewSincePick(n, featured)) v.new = true;
+    }
     if (!everything && featured && !picked.has(n.id) && isNewSincePick(n, featured)) v.new = true;
     return v;
   });

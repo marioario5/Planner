@@ -6,7 +6,7 @@ export function isCollegeDay(date: string): boolean {
   return dow === 0 || dow === 6;
 }
 
-/** SAT and listed assignments are never cut for the cap; everything else gives way first. */
+/** Listed assignments (school; the retired sat and calculus3 tags still count) are never cut for the cap; everything else gives way first. */
 const REQUIRED_TAGS = new Set(['calculus3', 'sat', 'school']);
 /** A college block this short on a normal day counts as the allowed exception for a deadline a college day cannot reach. */
 const EXCEPTION_MAX_MINUTES = 20;
@@ -46,10 +46,10 @@ export function dayTypeCheck(date: string, planTasks: Task[], cap: number | null
   return {
     ...flags,
     rule:
-      'This is a normal day (not Sat or Sun). It holds only SAT and his listed assignments, up to his typical finished minutes, with no Bonus block. ' +
-      'Cut what is over the cap, never SAT or a listed assignment; if those alone are over, say "Over cap by N min because X" in Warnings. ' +
-      `College work belongs on Sat or Sun. The only exception is one block of at most ${EXCEPTION_MAX_MINUTES} minutes for a deadline the next college day cannot reach: label it an exception and say why. ` +
+      'This is a normal day (not Sat or Sun). It holds only his listed assignments, up to his typical finished minutes, with no Bonus block. ' +
+      'Cut what is over the cap, never a listed assignment; if those alone are over, say "Over cap by N min because X" in Warnings. ' +
+      `College work belongs on Sat or Sun. The only cap exceptions are a college step due within 3 days (a full block; say "Over cap by N min because <school> is due") or a block of at most ${EXCEPTION_MAX_MINUTES} minutes for a flagged item the next college day cannot reach (label it an exception and say why). ` +
       (tooBig.length ? 'Move the college blocks marked too_long to Sat or Sun, or shrink them to the exception size. ' : '') +
-      'If he wrote that he is exhausted or wants a minimum day, plan only the SAT floor.',
+      'If he wrote that he is exhausted or wants a minimum day, plan only what is due tomorrow.',
   };
 }

@@ -144,7 +144,7 @@ describe('review and the publish check', () => {
     expect(fw([], [], '2026-10-03').review_due).toBe(true); // 7 days
     expect(fw([], [], '2026-10-04').review_due).toBe(false); // 6 days
     expect(fw([], [], '2026-10-04').review_hint).toBeUndefined();
-    expect(fw([], [], null).review_hint).toContain('your call how much');
+    expect(fw([], [], null).review_hint).toContain('Framework check');
   });
 
   it('lists flagged items that nothing in the plan works on', () => {

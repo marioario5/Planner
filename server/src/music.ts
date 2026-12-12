@@ -29,9 +29,9 @@ const NOTE_MAX_CHARS = 300;
 
 export const MUSIC_INSTRUCTIONS =
   'This is a separate experiment from the daily planner. A button on the printer in his phone app cycles through three states: pink = nothing (silence), blue = YouTube browsing (just watching videos), ' +
-  'green = YouTube lecture (following along with something, like a Calc 3 lecture). Each stretch it was on is recorded as a session with its mode. Everything else is silence. The planner never uses this data; you do. ' +
+  'green = YouTube lecture (following along with something, like a lecture). Each stretch it was on is recorded as a session with its mode. Everything else is silence. The planner never uses this data; you do. ' +
   'Use get_music_stats to see how his work blocks went in silence, with YouTube browsing, and with a YouTube lecture on, and set_music_experiments to run experiments on it, ' +
-  'the same way the planner runs experiments: change ONE thing for several days (for example "silence during Calc 3"), and read the before/after in get_music_experiments. ' +
+  'the same way the planner runs experiments: change ONE thing for several days (for example "silence during lectures"), and read the before/after in get_music_experiments. ' +
   'The comparison is an association, not proof: he may put browsing on for easy work and keep silence for hard work, and a lecture is usually the study material itself, so always say what else differs between the groups before drawing a conclusion. ' +
   'He can also leave short notes about a day (set_music_notes), for example "YouTube on because the Eagles play on MNF": read them with get_music_notes before you interpret a day that looks odd, ' +
   'because a note often explains a stretch better than the numbers do. ' +
@@ -151,7 +151,7 @@ export function computeMusicStats(all: Task[], sessions: GymSession[], timeZone:
     window: { from, through, days },
     note:
       'Blocks are grouped by what overlapped their running time (Start press to check-off): "lecture" = at least 60% under YouTube lecture mode, "browsing" = at least 60% under YouTube browsing mode, ' +
-      '"silence" = at most 10% under either, "mixed" = anything between. A lecture is usually the study material itself (following along with a Calc 3 video), so a lecture block is not a distraction the way browsing can be: ' +
+      '"silence" = at most 10% under either, "mixed" = anything between. A lecture is usually the study material itself (following along with a video), so a lecture block is not a distraction the way browsing can be: ' +
       'compare lecture with silence on the same subject. It is an association: check which kinds of work land in each group (see by_tag) before reading a difference as an effect, and prefer an experiment.',
     sessions: {
       count: sessions.length,
@@ -245,7 +245,7 @@ const TOOLS = [
   {
     name: 'set_music_experiments',
     description:
-      'Start, update or close music experiments, the same way the planner does. A new one needs an id (short slug), a title, a `change` (the ONE thing that differs, e.g. "no YouTube during Calc 3 blocks") and a `measure` ' +
+      'Start, update or close music experiments, the same way the planner does. A new one needs an id (short slug), a title, a `change` (the ONE thing that differs, e.g. "no YouTube during study blocks") and a `measure` ' +
       `(${EXPERIMENT_MEASURES.join(', ')}). Optional tag (limit it to one subject), started_on. At most 3 running at once. Closing one (status kept or dropped) needs a short result.`,
     inputSchema: {
       type: 'object',

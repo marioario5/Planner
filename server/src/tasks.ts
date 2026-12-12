@@ -20,7 +20,7 @@ export interface Task {
   start: string | null;
   minutes: number | null;
   notes: string | null;
-  /** Id of the matching task on his progress site (e.g. "calc3-t12"), or null. */
+  /** Id of the matching task on his progress site , or null. */
   siteKey: string | null;
   done: boolean;
   /** Epoch ms of the last time `done` was toggled (either way); null if never. */
@@ -61,7 +61,7 @@ export interface WatchRecord {
   mode: MusicMode; // worked out by the server from the title and channel
 }
 
-/** browsing = just watching videos; lecture = following along with something, like a Calc 3 lecture. */
+/** browsing = just watching videos; lecture = following along with something, like a lecture. */
 export const MUSIC_MODES = ['browsing', 'lecture'] as const;
 export type MusicMode = (typeof MUSIC_MODES)[number];
 
@@ -202,7 +202,7 @@ export const EXPERIMENT_MEASURES = ['done_pct', 'lateness', 'blocks_done', 'rati
 export type ExperimentMeasure = (typeof EXPERIMENT_MEASURES)[number];
 
 /**
- * One deliberate change to how his days are planned ("Calc 3 at 8pm instead of 4pm"), with the number it is supposed to move.
+ * One deliberate change to how his days are planned ("SAT at 8pm instead of 4pm"), with the number it is supposed to move.
  * The server compares the days before the start date with the days after, so a later run can see whether it helped.
  */
 export interface Experiment {
@@ -370,7 +370,7 @@ export function parseNotes(value: unknown): string | null {
 export function parseSiteKey(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) {
-    throw new ValidationError('siteKey must be a site task id like calc3-t12');
+    throw new ValidationError('siteKey must be a site task id like a-t12');
   }
   return value;
 }

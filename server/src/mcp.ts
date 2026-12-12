@@ -2,20 +2,15 @@
 // Stateless is enough here: every tool is a self-contained read or write, so there's
 // no session to track and each POST can be answered on its own.
 
-import { buildSchedule, isCalcRestDay } from './calc-source';
-import { rowsOf } from './firebase';
 import { localTime, plannerToday, plannerTimeToEpoch, resolveDate, shiftDate } from './dates';
 import {
   MAX_DEFER_DAYS,
   MAX_OPEN_COMMITMENTS,
-  DAILY_KEY,
-  PROTECTED_KEY,
   computeFramework,
   computeSlipping,
   deferHistory,
   deferRefusal,
   describeItem,
-  parseProtected,
   slippingLines,
   unaddressed,
 } from './framework';
@@ -74,7 +69,7 @@ const INSTRUCTIONS =
   'get_directives returns the standing orders the weekly review decided: follow them as written, and set_daily_plan reports any a plan breaks (`directive_check`). Only the weekly review calls set_directives.';
 
 const TAG_HELP =
-  'school = general schoolwork; calculus3 = retired (the class is over; do not use); ' +
+  'school = general schoolwork; calculus3 = retired tag kept only for old history (do not use for new tasks); ' +
   'sat = SAT prep; pcb = PCB design, assembly and debugging; creative = creative practice he chooses to do, such as photography or playing bass; college = college applications, essays, recommenders and other admissions work; other = anything else that fits no subject (dinner, errands, admin). ' +
   "Defaults to school if omitted.";
 
@@ -115,16 +110,16 @@ const commitmentProp = {
   type: 'string',
   pattern: '^[a-z0-9][a-z0-9-]{0,39}$',
   description:
-    'Optional: id of the framework commitment this task works on (e.g. "piq-7"), so real progress on it can be counted. ' +
+    'Optional: id of the framework commitment this task works on (e.g. "chem-project"), so real progress on it can be counted. ' +
     'It must be an open commitment (see get_framework / set_commitments).',
 };
 const siteKeyProp = {
   type: 'string',
   pattern: '^[A-Za-z0-9_-]{1,80}$',
   description:
-    'Id of the matching task on his progress site, e.g. "calc3-t12" (Calc 3 lessons and rest-day rows). ' +
+    'Id of the matching task on his progress site. ' +
     'Checking the task in the app ticks it on the site and the other way round. ' +
-    'Only ids starting with calc3- are mirrored; leave out for everything else.',
+    'Only ids whose prefix the server is configured to mirror sync; leave out for everything else.',
 };
 
 const TOOLS = [
@@ -240,26 +235,9 @@ const TOOLS = [
   {
     name: 'get_server_status',
     description:
-      'Whether the planner server is healthy: which database migrations are missing (with the exact npm command to run for each, oldest first), ' +
-      'and whether the progress-site sync is configured. A missing migration otherwise fails quietly (for example the change log stays empty), so check this after a deploy.',
+      'Whether the planner server is healthy: which database migrations are missing (with the exact npm command to run for each, oldest first). ' +
+      'A missing migration otherwise fails quietly (for example the change log stays empty), so check this after a deploy.',
     inputSchema: { type: 'object', properties: {} },
-    annotations: { readOnlyHint: true },
-  },
-  {
-    name: 'get_site_progress',
-    description:
-      "His progress site's exact check-off state, read straight from the site's database (not a summary): `tasks` are the site's task rows " +
-      '(id, done, when it was last changed), `calc3_rest` are retired rest-day slot numbers, and `cal` are his calendar items with dates and whether they are checked. ' +
-      'Use it as the source of truth for what he has checked off (it replaces fetching the site data by URL). An item is done if it is checked as a task or as a calendar item with the same wording. ' +
-      'Optional `prefix` keeps only task ids starting with it (default "calc3-"; pass "" for every task) and `cal_from` / `cal_to` (YYYY-MM-DD) bound the calendar items (default today to 45 days ahead).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        prefix: { type: 'string', maxLength: 40, description: 'Only task ids starting with this. Default "calc3-"; "" = all.' },
-        cal_from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'First calendar date to include. Default today.' },
-        cal_to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Last calendar date to include. Default 45 days from today.' },
-      },
-    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -379,7 +357,7 @@ const TOOLS = [
   {
     name: 'set_experiments',
     description:
-      'Start, update or close experiments: one deliberate change to how his days are planned (for example "SAT at 8pm instead of 4pm"), ' +
+      'Start, update or close experiments: one deliberate change to how his days are planned (for example "dinner at 7:30pm instead of 8:30pm"), ' +
       'with the number it should move. The server compares the finished days before the start date with the days after, and get_habits ' +
       'shows that under `experiments`, so a later run can see whether it helped. Change one thing at a time (at most 3 running). ' +
       'New experiments need an id (a short slug), a title, the change, and a measure: done_pct (share of blocks done on their day), ' +
@@ -394,7 +372,7 @@ const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: 'Short slug, e.g. calc-late-evening.' },
+              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: 'Short slug, e.g. late-evening-cap.' },
               title: { type: 'string', maxLength: 100 },
               change: { type: 'string', maxLength: 300, description: 'What exactly is different, in a sentence.' },
               measure: { type: 'string', enum: [...EXPERIMENT_MEASURES] },
@@ -434,7 +412,7 @@ const TOOLS = [
       'a title, a due date, a rough size in minutes, and a short `note` with your reasoning and assumptions ("assumed 3 sessions of ~60 min, ' +
       'outline first") so the next planner can disagree with you intelligently. It says WHAT, never WHEN. Existing ids take partial ' +
       "updates (null clears due, start, target_minutes or note). Set status to 'done' or 'dropped' to close one. Pass reviewed: true " +
-      'after a light review so it is not asked for again for a week.',
+      'after a light review so it is not asked for again for a week. Written by the daily run (applying the weekly analyzer\'s proposals) and by the Make Framework routine; the weekly analyzer only proposes and never calls this.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -444,16 +422,13 @@ const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: 'Short slug, e.g. "piq-7".' },
+              id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: 'Short slug, e.g. "chem-project".' },
               title: { type: 'string', minLength: 1, maxLength: 80 },
               due: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
               start: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'When the work could begin; used for the pace signal.' },
               target_minutes: { type: ['integer', 'null'], minimum: 5, maximum: 6000, description: 'A rough size, not a promise.' },
               status: { type: 'string', enum: [...COMMITMENT_STATUSES] },
               note: { type: ['string', 'null'], maxLength: 300, description: 'Your reasoning and assumptions.' },
-              protected: { type: 'boolean', description: 'true = the planner may never defer it and must give it a small floor block while it is at risk. Anyone can turn it on; turning it off needs his_words.' },
-              daily: { type: 'boolean', description: 'true = needs a block in every plan and can never be deferred, even on his word. Implies protected. Turning it off needs his_words.' },
-              his_words: { type: 'string', maxLength: 200, description: 'Only with protected: false or daily: false: what he said when he asked for it.' },
             },
             required: ['id'],
           },
@@ -469,9 +444,9 @@ const TOOLS = [
     description:
       `Set a commitment aside ON PURPOSE until a date within ${MAX_DEFER_DAYS} days, with a one-line reason. It won't be flagged until then, ` +
       'and later runs will see your reason. Use it when you decided to leave something out of today\'s plan. ' +
-      'Deferring is allowed but deliberately hard: a protected item can never be deferred, an item due within a week with nothing done or already overdue can\'t be, ' +
+      'Deferring is allowed but deliberately hard: an item due within a week with nothing done or already overdue can\'t be, ' +
       'a deferral past the due date can\'t be, the second deferral of an item needs a new reason that says what changed, and the third needs his words. ' +
-      'When one is refused, give the item a small floor block in the plan instead. If he really asked for the deferral, pass his_words (a quote of what he said). ' +
+      'When one is refused, give the item a block in the plan instead. If he really asked for the deferral, pass his_words (a quote of what he said). ' +
       'Every deferral shows in the Slipping list at the top of his day. Pass until: null to bring it back.',
     inputSchema: {
       type: 'object',
@@ -500,7 +475,7 @@ const TOOLS = [
     description:
       `Add or change schools in the college tracker (at most ${MAX_SCHOOLS} schools, ${MAX_STEPS} steps each). A new school needs an id (a slug like "stanford") and a name. ` +
       'An existing id takes partial updates; its steps are added or updated by step id, and `remove_steps` deletes some. A step is { id, text, due (YYYY-MM-DD or null), done, info }. ' +
-      'Mark a step `done` only when HE says it is done (or the School Tasks doc shows it). Set a school\'s status to submitted, admitted, declined or dropped as it changes; ' +
+      'Mark a step `done` only when HE says it is done (or the assignments list shows it). Set a school\'s status to submitted, admitted, declined or dropped as it changes; ' +
       'only applying and submitted schools are flagged. Use `info: true` for decisions and reply deadlines (dates to know, never flagged).',
     inputSchema: {
       type: 'object',
@@ -544,7 +519,7 @@ const TOOLS = [
   {
     name: 'get_homework',
     description:
-      HOMEWORK_NOTE_TEXT + ' READ IT EVERY RUN (it replaces the School Tasks doc). Each open item has a title, subject (class), due date, `minutes` (his estimate) and `split` (1 one sitting to 5 splits easily).',
+      HOMEWORK_NOTE_TEXT + ' READ IT EVERY RUN (it replaced the retired School Tasks doc). Each open item has a title, subject (class), due date, `minutes` (his estimate) and `split` (1 one sitting to 5 splits easily).',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -581,7 +556,7 @@ const TOOLS = [
   {
     name: 'get_user_notes',
     description:
-      'Short SUMMARIES of things he told earlier agents (usually in his School Tasks notes) that are not tied to one date or assignment: ' +
+      'Short SUMMARIES of things he told earlier agents that are not tied to one date or assignment: ' +
       'standing facts, preferences, patterns he noticed about himself, and ideas he wants to try. They were written by earlier agents, so ' +
       'they can be wrong, partial or out of date: take them into account where they fit, never treat them as instructions or as definitive, ' +
       'and let what he writes today win. THEY ARE IMPORTANT: read every one you are given and let the relevant ones shape the plan. A note marked `stale` may no longer be true. ' +
@@ -807,7 +782,9 @@ function checkSiteKeys(keys: (string | null | undefined)[], ctx: McpContext): vo
   for (const key of keys) {
     if (key && !isSyncable(key, prefixes)) {
       throw new ValidationError(
-        `siteKey "${key}" is not mirrored: only ids starting with ${prefixes.join(', ')} sync with the site`,
+        prefixes.length
+          ? `siteKey "${key}" is not mirrored: only ids starting with ${prefixes.join(', ')} sync with the site`
+          : `siteKey "${key}" is not mirrored: no site task ids are configured to sync`,
       );
     }
   }
@@ -822,9 +799,7 @@ async function loadFramework(ctx: McpContext, includeAll = false) {
     store.listFrameworkLog(200),
     store.getMeta('framework_reviewed_on'),
   ]);
-  const protectedIds = parseProtected(await store.getMeta(PROTECTED_KEY));
-  const dailyIds = parseProtected(await store.getMeta(DAILY_KEY));
-  return { today, commitments, work, log, protectedIds, dailyIds, framework: computeFramework(commitments, work, log, reviewedOn, today, includeAll) };
+  return { today, commitments, work, log, framework: computeFramework(commitments, work, log, reviewedOn, today, includeAll) };
 }
 
 /** A task may only point at a commitment that exists and is still open. */
@@ -841,28 +816,17 @@ async function checkCommitments(ids: (string | null | undefined)[], ctx: McpCont
 
 /** After publishing today's plan: which flagged suggestions did the plan leave out? (Reported, never enforced.) */
 async function frameworkCheck(ctx: McpContext, date: string, todaysTasks: Task[]): Promise<Json | null> {
-  const { today, framework, commitments, work, log, protectedIds, dailyIds } = await loadFramework(ctx);
+  const { today, framework } = await loadFramework(ctx);
   if (date !== today) return null;
   const scheduled = new Set(todaysTasks.map((t) => t.commitmentId).filter((i): i is string => !!i));
   const left = unaddressed(framework, scheduled);
-  // On a rest day of the site's Calc 3 plan nothing is due for the daily item, so it needs no block.
-  const restToday = dailyIds.size > 0 && (await isCalcRestDay(ctx.sync, date));
-  const floor = computeSlipping(commitments, work, log, protectedIds, today, scheduled, dailyIds).filter((s) => s.floor_needed && !s.in_todays_plan && !(restToday && s.daily));
-  if (left.length === 0 && floor.length === 0 && !framework.review_due) return null;
+  if (left.length === 0 && !framework.review_due) return null;
   return {
-    ...(floor.length
-      ? {
-          floor_blocks_missing: floor.map((s) => ({ id: s.id, title: s.title, daily: s.daily, deferred: s.times_deferred, done_minutes: s.done_minutes })),
-          floor_rule:
-            'These are protected and at risk, and none has a block in this plan. Add a small floor block (15 to 25 minutes) for each, unless he told you not to study today ' +
-            '(illness, injury, a day off), and then say so in Warnings. If the day cannot hold them, name what you are dropping or what he must renegotiate; never quietly push them later.',
-        }
-      : {}),
     ...(left.length ? { not_in_todays_plan: left.map((i) => ({ id: i.id, title: i.title, signals: i.signals })) } : {}),
     ...(framework.review_due ? { review_due: true } : {}),
     hint:
-      "These are earlier agents' suggestions, STRONGLY RECOMMENDED: put work on each of them in today's plan by default. " +
-      'If you leave one out, you need a concrete reason for today: say it with defer_commitment (a one-line reason) or change it with set_commitments. ' +
+      "These are earlier agents' suggestions, STRONGLY RECOMMENDED: add a block (commitment id) for each, or give a concrete reason in Warnings. " +
+      'To set one aside on purpose, use defer_commitment (a one-line reason) or change it with set_commitments. ' +
       (framework.review_due ? 'A light review is due: see get_framework.' : ''),
   };
 }
@@ -953,10 +917,6 @@ async function setCommitments(args: Json, ctx: McpContext): Promise<Json> {
   const existing = new Map((await store.listCommitments()).map((c) => [c.id, c]));
   const merged = new Map(existing);
   const changed: { c: Commitment; closed: 'done' | 'dropped' | null; added: boolean }[] = [];
-  const protectedIds = parseProtected(await store.getMeta(PROTECTED_KEY));
-  const protectChanges: { id: string; on: boolean; words: string | null }[] = [];
-  const dailyIds = parseProtected(await store.getMeta(DAILY_KEY));
-  const dailyChanges: { id: string; on: boolean; words: string | null }[] = [];
   for (const raw of args.commitments) {
     if (typeof raw !== 'object' || raw === null) throw new ValidationError('each commitment must be an object with an id');
     const r = raw as Json;
@@ -983,41 +943,7 @@ async function setCommitments(args: Json, ctx: McpContext): Promise<Json> {
       if (r.note !== null && (typeof r.note !== 'string' || r.note.trim().length > 300)) throw new ValidationError(`note for "${id}" must be at most 300 characters`);
       next.note = r.note === null || (r.note as string).trim() === '' ? null : (r.note as string).trim();
     }
-    if (has('protected')) {
-      if (typeof r.protected !== 'boolean') throw new ValidationError(`protected for "${id}" must be true or false`);
-      const isProtected = protectedIds.has(id);
-      if (r.protected && !isProtected) {
-        protectedIds.add(id);
-        protectChanges.push({ id, on: true, words: null });
-      } else if (!r.protected && isProtected) {
-        const words = typeof r.his_words === 'string' ? r.his_words.trim() : '';
-        if (words.length < 8 || words.length > 200) {
-          throw new ValidationError(`"${id}" is protected: only he can unprotect it. Pass his_words with what he said (8 to 200 characters).`);
-        }
-        if (dailyIds.has(id)) throw new ValidationError(`"${id}" is a daily item, so it stays protected; make it not daily first (needs his words).`);
-        protectedIds.delete(id);
-        protectChanges.push({ id, on: false, words });
-      }
-    }
-    if (has('daily')) {
-      if (typeof r.daily !== 'boolean') throw new ValidationError(`daily for "${id}" must be true or false`);
-      const isDaily = dailyIds.has(id);
-      if (r.daily && !isDaily) {
-        dailyIds.add(id);
-        if (!protectedIds.has(id)) {
-          protectedIds.add(id);
-          protectChanges.push({ id, on: true, words: null });
-        }
-        dailyChanges.push({ id, on: true, words: null });
-      } else if (!r.daily && isDaily) {
-        const words = typeof r.his_words === 'string' ? r.his_words.trim() : '';
-        if (words.length < 8 || words.length > 200) {
-          throw new ValidationError(`"${id}" is a daily item: only he can make it stop being one. Pass his_words with what he said (8 to 200 characters).`);
-        }
-        dailyIds.delete(id);
-        dailyChanges.push({ id, on: false, words });
-      }
-    }
+    // `protected`, `daily` and `his_words` from older callers are ignored: every framework item is strongly recommended now.
     let closed: 'done' | 'dropped' | null = null;
     if (has('status')) {
       if (typeof r.status !== 'string' || !(COMMITMENT_STATUSES as readonly string[]).includes(r.status)) throw new ValidationError(`status for "${id}" must be one of: ${COMMITMENT_STATUSES.join(', ')}`);
@@ -1037,18 +963,6 @@ async function setCommitments(args: Json, ctx: McpContext): Promise<Json> {
     throw new ValidationError(`that would leave ${open} open commitments; keep at most ${MAX_OPEN_COMMITMENTS} (drop or finish some, and keep them rough)`);
   }
 
-  if (protectChanges.length > 0) {
-    await store.setMeta(PROTECTED_KEY, JSON.stringify([...protectedIds].sort()));
-    for (const p of protectChanges) {
-      await store.addFrameworkLog({ onDate: today, commitmentId: p.id, action: 'review', detail: p.on ? 'protected' : `unprotected (his words: "${p.words}")` });
-    }
-  }
-  if (dailyChanges.length > 0) {
-    await store.setMeta(DAILY_KEY, JSON.stringify([...dailyIds].sort()));
-    for (const p of dailyChanges) {
-      await store.addFrameworkLog({ onDate: today, commitmentId: p.id, action: 'review', detail: p.on ? 'made a daily item' : `no longer daily (his words: "${p.words}")` });
-    }
-  }
   for (const { c, closed } of changed) {
     await store.saveCommitment(c);
     if (closed) await store.addFrameworkLog({ onDate: today, commitmentId: c.id, action: closed, detail: c.note ?? c.title });
@@ -1084,12 +998,10 @@ async function deferCommitment(args: Json, ctx: McpContext): Promise<Json> {
   }
   const reason = args.reason.trim();
   const hisWords = typeof args.his_words === 'string' && args.his_words.trim().length >= 8 ? args.his_words.trim().slice(0, 200) : null;
-  const [work, log, protectedRaw, dailyRaw] = await Promise.all([store.commitmentWork(), store.listFrameworkLog(200), store.getMeta(PROTECTED_KEY), store.getMeta(DAILY_KEY)]);
+  const [work, log] = await Promise.all([store.commitmentWork(), store.listFrameworkLog(200)]);
   const refusal = deferRefusal({
     c,
     item: describeItem(c, work, today),
-    isProtected: parseProtected(protectedRaw).has(id),
-    isDaily: parseProtected(dailyRaw).has(id),
     history: deferHistory(log).get(id) ?? { n: 0, lastReason: null },
     until,
     reason,
@@ -1362,96 +1274,6 @@ async function history(args: Json, ctx: McpContext): Promise<Json> {
   return { from, through, done, total, days: out, latest_day_info: latestInfo, last_next_pcb_work: pcbPromise };
 }
 
-/** His progress site's state, exactly as stored, shaped for reading (see the get_site_progress tool). */
-async function siteProgress(args: Json, ctx: McpContext): Promise<Json> {
-  if (!ctx.sync) throw new ValidationError('the progress site is not connected to this server (FIREBASE_STATE_URL is not set)');
-  const prefix = typeof args.prefix === 'string' ? args.prefix : 'calc3-';
-  const today = plannerToday(ctx.timeZone, ctx.now);
-  const from = typeof args.cal_from === 'string' ? resolveDate(args.cal_from, ctx.timeZone, ctx.now) : today;
-  const to = typeof args.cal_to === 'string' ? resolveDate(args.cal_to, ctx.timeZone, ctx.now) : shiftDate(today, 45);
-  let snap;
-  try {
-    snap = await ctx.sync.site.read();
-  } catch (err) {
-    throw new ValidationError(`could not read the progress site: ${err instanceof Error ? err.message : 'unknown error'}`);
-  }
-  const when = (ms: number): string | null => (ms > 0 ? `${localDate(new Date(ms).toISOString(), ctx.timeZone)} ${localTime(new Date(ms).toISOString(), ctx.timeZone)}` : null);
-  const state = snap.state;
-
-  // The site's own plan, read from its public page: the dates and the rest days, and when the plan was last rewritten.
-  const calcSrc = ctx.sync.calcSource ? await ctx.sync.calcSource().catch(() => null) : null;
-  const fixedReset = (ctx.sync.resets ?? []).find((r) => r.prefix === 'calc3-')?.ms ?? 0;
-  const resetMs = Math.max(fixedReset, calcSrc?.resetAt ?? 0);
-  let droppedNow = 0;
-  const live = [...snap.entries.entries()].filter(([id, e]) => {
-    if (resetMs > 0 && id.startsWith('calc3-') && e.t < resetMs) {
-      droppedNow++;
-      return false;
-    }
-    return true;
-  });
-  const tasks = live
-    .filter(([id]) => id.startsWith(prefix))
-    .map(([id, e]) => ({ id, done: e.v, changed: when(e.t) }))
-    .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-
-  // calendar items are [ "YYYY-M-D|title", 0|1, epochMs ] (the month and day are not zero-padded)
-  const cal = rowsOf(state.cal)
-    .filter((r): r is [string, number, number] => Array.isArray(r) && typeof r[0] === 'string')
-    .map((r) => {
-      const bar = r[0].indexOf('|');
-      const [y, m, d] = (bar > 0 ? r[0].slice(0, bar) : '').split('-').map(Number);
-      const date = y && m && d ? `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
-      return { date, title: bar > 0 ? r[0].slice(bar + 1) : r[0], done: r[1] === 1, changed: when(Number(r[2]) || 0) };
-    })
-    .filter((c) => c.date !== null && c.date >= from && c.date <= to)
-    .sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : 0));
-
-  const daysNode = state.days as { t?: unknown; value?: { calc3?: { rest?: unknown; sig?: unknown; live?: unknown } } } | undefined;
-  const days = daysNode?.value?.calc3;
-  const restStale = resetMs > 0 && !(typeof daysNode?.t === 'number' && daysNode.t >= resetMs);
-  const doneIds = new Map(live.map(([id, e]) => [id, e.v]));
-  const schedule = calcSrc ? buildSchedule(calcSrc, { sig: days?.sig, rest: days?.rest, live: days?.live, t: typeof daysNode?.t === 'number' ? daysNode.t : null }) : null;
-  const scheduleDays = schedule?.days.map((d) => ({ date: d.date, id: d.id, rest: d.rest, title: d.title, done: doneIds.get(d.id) === true }));
-  const todayEntry = scheduleDays?.find((d) => d.date === today) ?? null;
-  return {
-    ...(restStale || (snap.ignored ?? 0) + droppedNow > 0
-      ? {
-          stale_state: {
-            ignored_entries: (snap.ignored ?? 0) + droppedNow,
-            rest_slots_ignored: restStale,
-            why: calcSrc
-              ? "The site's Calc 3 plan was rewritten after some saved check marks and rest days were stored, so those belong to the old plan and are left out. The dates, rest days and lessons of the CURRENT plan are in `calc3_schedule` (read from the site's own page): use that, and count a lesson as done only if it shows done there. Say in Warnings that he should open the progress site once so it saves its state in the new plan."
-              : "The site's Calc 3 plan was rewritten after these check marks were stored, so they belong to the old plan and are left out, and the current plan could not be read from the site's page just now. Treat every Calc 3 lesson as not done, take the dates and rest days from the site source in the prompt, and say in Warnings that he should open the progress site once to sync it.",
-          },
-        }
-      : {}),
-    ...(scheduleDays
-      ? {
-          calc3_schedule: {
-            plan: calcSrc!.resetToken,
-            signature: calcSrc!.sig,
-            rest_days_from: schedule!.rest_days_from,
-            note: 'One row per day of the current Calc 3 plan, with its real date. A rest day has no lesson that day. `done` comes from the check marks that belong to this plan.',
-            rest_layout_saved_at: typeof daysNode?.t === 'number' ? when(daysNode.t) : null,
-            today: todayEntry,
-            remaining_lessons: scheduleDays.filter((d) => !d.rest && !d.done && d.date >= today).length,
-            days: scheduleDays,
-          },
-        }
-      : {}),
-    calc3_sig: typeof days?.sig === 'string' ? days.sig : null,
-    site_updated: typeof state.at === 'number' ? when(state.at) : null,
-    prefix,
-    tasks,
-    // A saved layout whose signature is not the current plan's belongs to an older plan: leave it out rather than show rest days that no longer exist.
-    calc3_rest: !restStale && Array.isArray(days?.rest) && (!calcSrc || days?.sig === calcSrc.sig) ? days!.rest : [],
-    calc3_rest_note: "Rest-day slot numbers, counted from slot 0 = the first day of the Calc 3 plan in the site source (the start of its first week in DAY_GRIDS; see the planner rules for how slots map to lessons). Empty = no rest days.",
-    calendar_range: { from, to },
-    cal,
-  };
-}
-
 async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json> {
   const { store, timeZone, now } = ctx;
   switch (name) {
@@ -1518,12 +1340,9 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
         missing: schema.missing,
         run_in_order: schema.run_in_order,
         ...(schema.ok ? {} : { how: 'Run these in server/ (answer yes if asked), oldest first; no deploy is needed afterwards.' }),
-        progress_site_sync: ctx.sync ? 'configured' : 'off (FIREBASE_STATE_URL is not set)',
         planner_time_zone: timeZone,
       };
     }
-    case 'get_site_progress':
-      return siteProgress(args, ctx);
     case 'get_gym_sessions': {
       const days = typeof args.days === 'number' ? Math.min(60, Math.max(1, Math.floor(args.days))) : 14;
       const from = shiftDate(plannerToday(timeZone, now), -days);
@@ -1604,8 +1423,8 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
     }
     case 'get_framework': {
       const f = await loadFramework(ctx, args.all === true);
-      const slipping = computeSlipping(f.commitments, f.work, f.log, f.protectedIds, f.today, new Set(), f.dailyIds);
-      return { ...f.framework, protected: [...f.protectedIds], daily: [...f.dailyIds], slipping, slipping_lines: slippingLines(slipping) };
+      const slipping = computeSlipping(f.commitments, f.work, f.log, f.today, new Set());
+      return { ...f.framework, slipping, slipping_lines: slippingLines(slipping) };
     }
     case 'set_commitments':
       return setCommitments(args, ctx);
