@@ -1,0 +1,44 @@
+# Ignore absolutely everything by default
+*
+
+# But do not ignore directories themselves, so Git can look inside them
+!*/
+
+# Explicitly track your essential source files and configuration
+!.gitignore
+!lib/
+!lib/**
+!test/
+!test/**
+!site/
+!site/**
+!docs/
+!docs/**
+!prompts/
+!prompts/**
+!pubspec.yaml
+!README.md
+!assets/
+!assets/**
+!.github/
+!.github/**
+
+# Ensure all large, auto-generated build caches and IDE files remain blocked
+.dart_tool/
+.idea/
+android/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+analysis_options.yaml
+cozy_planner.iml
+pubspec.lockextension-build/
+
+# Secrets and local config: never commit (already covered by the ignore-everything rule above; listed so it stays true if that rule is ever relaxed)
+.site-local.env
+.env
+.env.*
+.dev.vars
+*.xpi
+extension-build/
