@@ -8,6 +8,7 @@ import 'task_model.dart';
 import 'printer_painter.dart';
 import 'tasks_service.dart';
 import 'gym_tracker.dart';
+import 'net_queue.dart';
 import 'verse.dart';
 import 'homework_screen.dart';
 import 'homework_model.dart' show flaggedCount;
@@ -167,6 +168,7 @@ class _PlannerScreenState extends State<PlannerScreen>
     _startUp();
     _gymTimer = Timer.periodic(const Duration(minutes: 1), (_) async {
       await _gym.flush();
+      await TasksService.outbox.flush();
       await _music.sync();
       if (mounted) setState(() {});
     });
@@ -184,6 +186,7 @@ class _PlannerScreenState extends State<PlannerScreen>
     await _music.load();
     if (mounted) setState(() {});
     await _gym.flush(); // anything recorded while offline last time
+    await TasksService.outbox.flush();
     await _music.sync();
     if (mounted) setState(() {});
     await _refreshHomeworkBadge();
@@ -241,7 +244,7 @@ class _PlannerScreenState extends State<PlannerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _gym.flush().then((_) => _music.sync()).then((_) {
+      _gym.flush().then((_) => TasksService.outbox.flush()).then((_) => _music.sync()).then((_) {
         if (mounted) setState(() {});
       });
     }
@@ -257,7 +260,10 @@ class _PlannerScreenState extends State<PlannerScreen>
 
   String get _gymLabel {
     final since = _gym.since;
-    final waiting = _gym.unsynced > 0 ? ' · WAITING FOR WIFI' : '';
+    final stuck = _gym.needsToken || _music.needsToken || TasksService.outbox.needsToken;
+    final waiting = stuck
+        ? ' · CHECK YOUR TOKEN'
+        : (_gym.unsynced > 0 || _music.unsynced > 0 || TasksService.outbox.unsynced > 0 ? ' · WAITING FOR WIFI' : '');
     if (since == null) return '[ GYM: START ]$waiting';
     final mins = DateTime.now().difference(since).inMinutes;
     final clock = '${mins ~/ 60}:${(mins % 60).toString().padLeft(2, '0')}';
@@ -332,8 +338,11 @@ class _PlannerScreenState extends State<PlannerScreen>
     UntickUndo? restore;
     setState(() => restore = task.toggleWithUndo(_unticks));
 
-    final ok = await TasksService.setTaskCompleted(task, task.done, restore: restore);
-    if (!ok && mounted) {
+    // Offline or a bad token: the tick stays (shown ticked) in the phone's queue and goes up later, in order.
+    final result = await TasksService.setTaskCompleted(task, task.done, restore: restore);
+    if (result == SendResult.auth && mounted) {
+      setState(() => _error = 'Check your token (kept, will send once it works)');
+    } else if (result == SendResult.permanent && mounted) {
       // Couldn't reach the server — revert the checkbox so the UI
       // doesn't claim it's synced when it isn't.
       setState(() {
@@ -434,9 +443,14 @@ class _PlannerScreenState extends State<PlannerScreen>
     }
   }
 
-  void _deleteTask(Task task) {
+  /// Swipe-delete: gone from the list at once, and deleted on the server too (queued if offline) so it does not come back on the next print.
+  Future<void> _deleteTask(Task task) async {
     HapticFeedback.mediumImpact();
     setState(() => _tasks.remove(task));
+    final result = await TasksService.deleteTask(task);
+    if (result == SendResult.auth && mounted) {
+      setState(() => _error = 'Check your token (delete kept, will send once it works)');
+    }
   }
 
   /// Asks for the planner server address and token. Returns true if saved.
@@ -548,6 +562,7 @@ class _PlannerScreenState extends State<PlannerScreen>
 
     DayPlan plan;
     try {
+      await TasksService.outbox.flush(); // ticks and deletes made offline go up before reading the day back
       plan = await TasksService.fetchDay();
     } on TasksException catch (e) {
       // Don't print an empty receipt for a network failure — it would read
@@ -558,6 +573,12 @@ class _PlannerScreenState extends State<PlannerScreen>
 
     if (!mounted) return;
     final firstPrint = !_printed;
+    // Changes still waiting to go up win over what the server last knew, so a refresh does not undo them.
+    plan.tasks.removeWhere((t) => TasksService.outbox.pendingDelete(t.id));
+    for (final t in plan.tasks) {
+      final d = TasksService.outbox.pendingDone(t.id);
+      if (d != null) t.done = d;
+    }
     setState(() {
       _loading   = false;
       _tasks     = plan.tasks;

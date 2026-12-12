@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gym_tracker.dart' show RemoteState;
+import 'net_queue.dart';
 import 'task_model.dart';
 
 /// Thrown with a message that is safe to show on screen.
@@ -26,6 +27,13 @@ class TasksService {
   static String? _baseUrl;
   static String? _token;
 
+  /// Where the token is kept (secure storage). Tests swap in a [MemoryTokenStore].
+  static TokenStore tokenStore = SecureTokenStore();
+  static http.Client Function() clientFactory = http.Client.new;
+
+  /// Task ticks and deletes waiting for the server (kept across restarts).
+  static final TaskOutbox outbox = TaskOutbox(send: _sendOp);
+
   static String? get baseUrl => _baseUrl;
   static String? get token => _token;
   static bool get isConfigured =>
@@ -35,7 +43,19 @@ class TasksService {
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _baseUrl = prefs.getString(_urlKey);
-    _token = prefs.getString(_tokenKey);
+    // The token used to sit in plain shared_preferences: move it into secure storage once, then delete the plaintext copy.
+    final legacy = prefs.getString(_tokenKey);
+    try {
+      if (legacy != null && legacy.isNotEmpty) {
+        await tokenStore.write(legacy);
+        await prefs.remove(_tokenKey);
+      }
+      _token = await tokenStore.read();
+    } catch (e) {
+      debugPrint('Token store error: $e');
+      _token = legacy; // keep working; the plaintext copy stays until secure storage works
+    }
+    await outbox.load();
   }
 
   static Future<void> saveConfig(String url, String token) async {
@@ -45,7 +65,8 @@ class TasksService {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_urlKey, cleaned);
-    await prefs.setString(_tokenKey, token.trim());
+    await tokenStore.write(token.trim());
+    await prefs.remove(_tokenKey);
     _baseUrl = cleaned;
     _token = token.trim();
   }
@@ -54,6 +75,7 @@ class TasksService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_urlKey);
     await prefs.remove(_tokenKey);
+    await tokenStore.delete();
     _baseUrl = null;
     _token = null;
   }
@@ -68,6 +90,16 @@ class TasksService {
     final m = now.month.toString().padLeft(2, '0');
     final d = now.day.toString().padLeft(2, '0');
     return '${now.year}-$m-$d';
+  }
+
+  /// One request on a fresh client, with the timeout. (The client can be swapped in tests.)
+  static Future<http.Response> _call(Future<http.Response> Function(http.Client c) run) async {
+    final client = clientFactory();
+    try {
+      return await run(client).timeout(_timeout);
+    } finally {
+      client.close();
+    }
   }
 
   static TaskTag _tagFromName(String? name) {
@@ -89,9 +121,7 @@ class TasksService {
     if (!isConfigured) throw const TasksException('not connected');
 
     try {
-      final res = await http
-          .get(Uri.parse('$_baseUrl/api/tasks?date=${_today()}'), headers: _headers)
-          .timeout(_timeout);
+      final res = await _call((c) => c.get(Uri.parse('$_baseUrl/api/tasks?date=${_today()}'), headers: _headers));
       if (res.statusCode != 200) throw _statusError(res);
 
       final body = jsonDecode(res.body) as Map<String, dynamic>;
@@ -138,34 +168,42 @@ class TasksService {
     }
   }
 
-  static Future<bool> _patchTask(Task task, Map<String, dynamic> body) async {
-    if (!isConfigured) return false;
-
+  /// Sends one queued task change. DELETE of a task that is already gone counts as done.
+  static Future<SendResult> _sendOp(TaskOp op) async {
+    if (!isConfigured) return SendResult.auth;
+    final client = clientFactory();
     try {
-      final res = await http
-          .patch(
-            Uri.parse('$_baseUrl/api/tasks/${Uri.encodeComponent(task.id)}'),
-            headers: _headers,
-            body: jsonEncode(body),
-          )
+      final uri = Uri.parse('$_baseUrl/api/tasks/${Uri.encodeComponent(op.taskId)}');
+      final res = await (op.method == 'DELETE'
+              ? client.delete(uri, headers: _headers)
+              : client.patch(uri, headers: _headers, body: jsonEncode(op.body)))
           .timeout(_timeout);
-      return res.statusCode == 200;
+      if (op.method == 'DELETE' && res.statusCode == 404) return SendResult.ok;
+      return classifyStatus(res.statusCode);
     } catch (e) {
       debugPrint('Task update error: $e');
-      return false;
+      return SendResult.retry;
+    } finally {
+      client.close();
     }
   }
+
+  static Future<bool> _patchTask(Task task, Map<String, dynamic> body) async =>
+      (await _sendOp(TaskOp(task.id, 'PATCH', body))) == SendResult.ok;
+
+  /// Deletes a task on the server; queued (kept and retried) when offline.
+  static Future<SendResult> deleteTask(Task task) => outbox.submit(TaskOp(task.id, 'DELETE'));
 
   /// Unticking also clears the Start press, so the task starts over.
   /// With [restore] (ticking again right after an accidental untick) the server puts the old Start press and
   /// finish time back instead of stamping "now".
-  static Future<bool> setTaskCompleted(Task task, bool completed, {UntickUndo? restore}) => _patchTask(task, {
+  static Future<SendResult> setTaskCompleted(Task task, bool completed, {UntickUndo? restore}) => outbox.submit(TaskOp(task.id, 'PATCH', {
         'done': completed,
         if (!completed) 'started': false,
         if (completed && restore?.startedAt != null) 'restoreStarted': restore!.startedAt!.toUtc().toIso8601String(),
         if (completed && restore?.completedAt != null) 'restoreCompleted': restore!.completedAt!.toUtc().toIso8601String(),
         if (completed && restore != null) 'restorePausedMs': restore.pausedMs,
-      });
+      }));
 
   /// Records (or clears) the moment he pressed Start. The server keeps the first press.
   static Future<bool> setTaskStarted(Task task, bool started) =>
@@ -179,48 +217,32 @@ class TasksService {
   static Future<bool> setTaskFlagged(Task task, bool flagged) =>
       _patchTask(task, {'flagged': flagged});
 
-  /// Sends one gym session (the server keeps it by [id], so sending twice is harmless). True once the server has it.
-  static Future<bool> putGym(String id, DateTime started, DateTime? ended, [String? mode]) async {
-    if (!isConfigured) return false;
+  /// Sends one gym session (the server keeps it by [id], so sending twice is harmless).
+  static Future<SendResult> putGym(String id, DateTime started, DateTime? ended, [String? mode]) => _putSession('gym', id, {
+        'started': started.toUtc().toIso8601String(),
+        'ended': ended?.toUtc().toIso8601String(),
+      });
 
+  /// Sends one YouTube-mode stretch (the music experiment). Same rules as [putGym]: safe to repeat.
+  static Future<SendResult> putMusic(String id, DateTime started, DateTime? ended, [String? mode]) => _putSession('music', id, {
+        'started': started.toUtc().toIso8601String(),
+        'ended': ended?.toUtc().toIso8601String(),
+        'mode': mode ?? 'browsing',
+      });
+
+  static Future<SendResult> _putSession(String kind, String id, Map<String, dynamic> body) async {
+    if (!isConfigured) return SendResult.auth;
+    final client = clientFactory();
     try {
-      final res = await http
-          .put(
-            Uri.parse('$_baseUrl/api/gym/${Uri.encodeComponent(id)}'),
-            headers: _headers,
-            body: jsonEncode({
-              'started': started.toUtc().toIso8601String(),
-              'ended': ended?.toUtc().toIso8601String(),
-            }),
-          )
+      final res = await client
+          .put(Uri.parse('$_baseUrl/api/$kind/${Uri.encodeComponent(id)}'), headers: _headers, body: jsonEncode(body))
           .timeout(_timeout);
-      return res.statusCode == 200;
+      return classifyStatus(res.statusCode);
     } catch (e) {
-      debugPrint('Gym send error: $e');
-      return false;
-    }
-  }
-
-  /// Sends one YouTube-mode stretch (the music experiment). Same rules as [putGym]: safe to repeat, true once the server has it.
-  static Future<bool> putMusic(String id, DateTime started, DateTime? ended, [String? mode]) async {
-    if (!isConfigured) return false;
-
-    try {
-      final res = await http
-          .put(
-            Uri.parse('$_baseUrl/api/music/${Uri.encodeComponent(id)}'),
-            headers: _headers,
-            body: jsonEncode({
-              'started': started.toUtc().toIso8601String(),
-              'ended': ended?.toUtc().toIso8601String(),
-              'mode': mode ?? 'browsing',
-            }),
-          )
-          .timeout(_timeout);
-      return res.statusCode == 200;
-    } catch (e) {
-      debugPrint('Music send error: $e');
-      return false;
+      debugPrint('$kind send error: $e');
+      return SendResult.retry;
+    } finally {
+      client.close();
     }
   }
 
@@ -228,7 +250,7 @@ class TasksService {
   static Future<RemoteState> getMusicCurrent() async {
     if (!isConfigured) return const RemoteState(reachable: false);
     try {
-      final res = await http.get(Uri.parse('$_baseUrl/api/music/current'), headers: _headers).timeout(_timeout);
+      final res = await _call((c) => c.get(Uri.parse('$_baseUrl/api/music/current'), headers: _headers));
       if (res.statusCode != 200) return const RemoteState(reachable: false);
       final current = (jsonDecode(res.body) as Map<String, dynamic>)['current'] as Map<String, dynamic>?;
       if (current == null) return const RemoteState(reachable: true);
@@ -249,13 +271,11 @@ class TasksService {
     if (!isConfigured) return false;
 
     try {
-      final res = await http
-          .put(
+      final res = await _call((c) => c.put(
             Uri.parse('$_baseUrl/api/rating'),
             headers: _headers,
             body: jsonEncode({'date': _today(), 'rating': rating}),
-          )
-          .timeout(_timeout);
+          ));
       return res.statusCode == 200;
     } catch (e) {
       debugPrint('Rating error: $e');

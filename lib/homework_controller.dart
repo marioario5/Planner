@@ -85,11 +85,12 @@ class HomeworkController extends ChangeNotifier {
   }
 
   /// Creates ([id] null) or updates one. Returns null on success, otherwise what went wrong (nothing was changed).
-  Future<String?> save(String? id, HwDraft draft) async {
+  /// [clientId] is the id a new item is created under; the form makes it once so a retry after a timeout updates the same item instead of adding a second.
+  Future<String?> save(String? id, HwDraft draft, {String? clientId}) async {
     final problem = draft.validate();
     if (problem != null) return problem;
     try {
-      data = await api.save(id ?? newHomeworkId(_clock()), draft.toFields());
+      data = await api.save(id ?? clientId ?? newHomeworkId(_clock()), draft.toFields());
       state = HwLoad.ready;
       message = null;
       notifyListeners();

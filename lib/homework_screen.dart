@@ -430,6 +430,8 @@ class _HomeworkFormPageState extends State<HomeworkFormPage> {
   late final TextEditingController _note = TextEditingController(text: _draft.note);
   static const _presets = [15, 30, 45, 60, 90];
   bool _saving = false;
+  // Made once per form: pressing SAVE again after a timeout re-sends the same id, so the server updates instead of adding a duplicate.
+  late final String _newId = newHomeworkId(DateTime.now());
   String? _error;
   String? _customError;
 
@@ -460,7 +462,7 @@ class _HomeworkFormPageState extends State<HomeworkFormPage> {
       _saving = true;
       _error = null;
     });
-    final err = await widget.controller.save(widget.item?.id, _draft);
+    final err = await widget.controller.save(widget.item?.id, _draft, clientId: _newId);
     if (!mounted) return;
     if (err == null) {
       Navigator.of(context).pop();

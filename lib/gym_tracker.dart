@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'net_queue.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// An on/off switch that records stretches of time (the gym switch, and the printer button for YouTube mode). Pressing it records the time
@@ -26,9 +28,11 @@ class GymTracker {
   final String name;
   String get _openKey => '${name}_open';
   String get _pendingKey => '${name}_pending';
+  String get _rejectedKey => '${name}_rejected';
 
   /// Sends one session; returns true only when the server confirmed it. `mode` is null for the gym.
-  final Future<bool> Function(String id, DateTime started, DateTime? ended, String? mode) send;
+  /// (A [SendResult]; a plain bool still works: true = ok, false = retry.)
+  final Future<Object?> Function(String id, DateTime started, DateTime? ended, String? mode) send;
   final DateTime Function() clock;
 
   /// Asks the server what is on right now (only the YouTube-mode switch has one; another device may have changed it).
@@ -42,6 +46,14 @@ class GymTracker {
   // id -> [started, ended or null, mode or null]
   final Map<String, List<Object?>> _pending = {};
   bool _flushing = false;
+  // Sessions the server refused for good (kept, so nothing is silently lost, but they no longer block the rest).
+  final List<Map<String, dynamic>> _rejected = [];
+
+  /// Set when the last send was refused for the token (401/403): the queue is paused until it is fixed.
+  bool needsToken = false;
+
+  /// How many sessions the server permanently refused (see `${name}_rejected` in the saved state).
+  int get rejectedCount => _rejected.length;
   int _seq = 0; // keeps two ids made in the same millisecond apart
 
   bool get atGym => _openId != null;
@@ -72,6 +84,8 @@ class GymTracker {
         ];
       }
     }
+    final rejected = prefs.getString(_rejectedKey);
+    if (rejected != null) _rejected.addAll((jsonDecode(rejected) as List).cast<Map<String, dynamic>>());
   }
 
   Future<void> _save() async {
@@ -84,6 +98,7 @@ class GymTracker {
         jsonEncode({'id': _openId, 'started': _openStart!.toUtc().toIso8601String(), 'mode': _openMode}),
       );
     }
+    await prefs.setString(_rejectedKey, jsonEncode(_rejected));
     await prefs.setString(
       _pendingKey,
       jsonEncode([
@@ -173,13 +188,25 @@ class GymTracker {
     try {
       for (final id in _pending.keys.toList()) {
         final sent = _pending[id]!;
-        bool ok;
+        SendResult r;
         try {
-          ok = await send(id, sent[0]! as DateTime, sent[1] as DateTime?, sent[2] as String?);
+          r = asSendResult(await send(id, sent[0]! as DateTime, sent[1] as DateTime?, sent[2] as String?));
         } catch (_) {
-          ok = false;
+          r = SendResult.retry;
         }
-        if (!ok) break; // no connection: the rest would fail too
+        needsToken = r == SendResult.auth;
+        if (r == SendResult.auth || r == SendResult.retry) break; // wrong token or no connection: the rest would fail too, keep everything
+        if (r == SendResult.permanent) {
+          debugPrint('$name session $id rejected by the server and set aside');
+          _rejected.add({
+            'id': id,
+            'started': (sent[0]! as DateTime).toUtc().toIso8601String(),
+            'ended': (sent[1] as DateTime?)?.toUtc().toIso8601String(),
+            'mode': sent[2],
+          });
+          _pending.remove(id);
+          continue;
+        }
         // If it changed while sending (he stopped the session mid-flight), keep it for another send.
         final latest = _pending[id];
         if (latest != null && latest[1] == sent[1]) _pending.remove(id);
