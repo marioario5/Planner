@@ -150,32 +150,59 @@ export function homeworkCheck(items: HomeworkItem[], today: string, planTitles: 
   };
 }
 
+export interface DayBlock {
+  date: string;
+  plan: string;
+  title: string;
+  minutes: number | null;
+  done: boolean;
+}
+
+/** Done blocks must cover this share of the estimate (small rounding in how he split it should not matter). */
+export const COVER_SHARE = 0.9;
+
 /**
- * Ticks an open assignment when every block planned for it that day (in the plan he is working) is done. A block belongs to an
- * assignment when its title names the assignment, or names its class and that class has only one open assignment (so "Study AP Gov"
- * cannot tick two Gov assignments by mistake). An assignment no block names is left alone.
+ * Ticks an open assignment once the blocks he has finished for it add up to his time estimate, across all days: two 60-minute blocks
+ * on a 120-minute assignment tick it after the second, even on different days, and one 60-minute block never does. A block belongs to
+ * an assignment when its title names the assignment, or names its class and that class has only one open assignment (so "Study AP Gov"
+ * cannot tick two Gov assignments by mistake). Plans A and B are alternatives for the same day, so per day only the plan with more
+ * finished minutes for it counts. An assignment with no time estimate, or that no block names, is left alone.
  */
-export function autoTickAssignments(items: HomeworkItem[], blocks: { title: string; done: boolean }[], nowMs: number): { items: HomeworkItem[]; ticked: string[] } {
+export function autoTickAssignments(items: HomeworkItem[], blocks: DayBlock[], nowMs: number): { items: HomeworkItem[]; ticked: string[] } {
   const open = items.filter((i) => !i.done);
   const ticked: string[] = [];
   const next = items.map((i) => {
-    if (i.done) return i;
+    if (i.done || i.minutes === null) return i;
     let mine = blocks.filter((b) => hasWords(b.title, i.title));
     if (mine.length === 0 && i.subject !== null) {
       const subject = i.subject;
       const sameClass = open.filter((o) => o.subject !== null && o.subject.toLowerCase() === subject.toLowerCase());
       if (sameClass.length === 1) mine = blocks.filter((b) => hasWords(b.title, subject));
     }
-    if (mine.length === 0 || !mine.every((b) => b.done)) return i;
+    const perDay = new Map<string, number>();
+    const perPlan = new Map<string, number>();
+    for (const b of mine) {
+      if (!b.done) continue;
+      const k = `${b.date}|${b.plan}`;
+      perPlan.set(k, (perPlan.get(k) ?? 0) + (b.minutes ?? 0));
+    }
+    for (const [k, m] of perPlan) {
+      const date = k.split('|')[0];
+      perDay.set(date, Math.max(perDay.get(date) ?? 0, m));
+    }
+    const doneMinutes = [...perDay.values()].reduce((x, y) => x + y, 0);
+    if (doneMinutes < i.minutes * COVER_SHARE) return i;
     ticked.push(i.id);
     return { ...i, done: true, done_at: nowMs };
   });
   return { items: next, ticked };
 }
 
-/** Called after a block is ticked: ticks any assignment whose planned blocks for that day are now all done. Returns the ids it ticked. */
-export async function autoTickHomework(store: TaskStore, date: string, plan: Plan, nowMs: number): Promise<string[]> {
-  const blocks = (await store.list(date)).filter((t) => t.plan === plan).map((t) => ({ title: t.title, done: t.done }));
+const shiftDate = (date: string, days: number): string => new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
+
+/** Called after a block is ticked: ticks any assignment whose finished blocks now cover its estimate. Returns the ids it ticked. */
+export async function autoTickHomework(store: TaskStore, date: string, _plan: Plan, nowMs: number): Promise<string[]> {
+  const blocks = (await store.listRange(shiftDate(date, -45), shiftDate(date, 45))).map((t) => ({ date: t.date, plan: t.plan, title: t.title, minutes: t.minutes, done: t.done }));
   return updateMeta(store, HOMEWORK_KEY, (raw) => {
     const items = parseHomework(raw);
     const r = autoTickAssignments(items, blocks, nowMs);

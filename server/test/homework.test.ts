@@ -94,23 +94,21 @@ describe('the assignments list', () => {
   });
 });
 
-describe('ticking an assignment when all its blocks are done', () => {
+describe('ticking an assignment when its finished blocks cover the estimate', () => {
   const setup = async () => {
     const store = new MemoryTaskStore();
-    const tool = rpc(store);
-    const call = api(store);
-    return { store, tool, call };
+    return { store, tool: rpc(store), call: api(store) };
   };
-  const ids = async (tool: ReturnType<typeof rpc>, plan = 'A') => Object.fromEntries(((await tool('list_tasks', { date: '2026-12-10', plan })).data.tasks as any[]).map((t) => [t.title, t.id]));
+  const ids = async (tool: ReturnType<typeof rpc>, date = '2026-12-10', plan = 'A') => Object.fromEntries(((await tool('list_tasks', { date, plan })).data.tasks as any[]).map((t) => [t.title, t.id]));
   const homeworkDone = async (tool: ReturnType<typeof rpc>, id: string) => {
     const hw = (await tool('get_homework', {})).data;
     return [...hw.open, ...hw.recently_done].find((i: any) => i.id === id)?.done as boolean;
   };
 
-  it('ticks the assignment only once every block for its class is done', async () => {
+  it('two 60-minute blocks on a 120-minute assignment: not after the first, yes after the second', async () => {
     const { tool, call } = await setup();
-    await tool('set_homework', { items: [item('gov', 'Study for the final', '2026-12-12', { subject: 'AP Gov' })] });
-    await tool('set_daily_plan', { date: '2026-12-10', tasks: [{ title: 'Study AP Gov: part 1', start: '18:00', minutes: 30 }, { title: 'Study AP Gov: part 2', start: '19:00', minutes: 30 }, { title: 'Dinner', start: '20:30', minutes: 30 }] });
+    await tool('set_homework', { items: [item('gov', 'Study for the final', '2026-12-12', { subject: 'AP Gov', minutes: 120 })] });
+    await tool('set_daily_plan', { date: '2026-12-10', tasks: [{ title: 'Study AP Gov: part 1', start: '18:00', minutes: 60 }, { title: 'Study AP Gov: part 2', start: '19:30', minutes: 60 }] });
     const t = await ids(tool);
     await call('PATCH', `/api/tasks/${t['Study AP Gov: part 1']}`, { done: true });
     expect(await homeworkDone(tool, 'gov')).toBe(false);
@@ -118,9 +116,20 @@ describe('ticking an assignment when all its blocks are done', () => {
     expect(await homeworkDone(tool, 'gov')).toBe(true);
   });
 
+  it('counts blocks across days, and one block on one day does not tick a split assignment', async () => {
+    const { tool, call } = await setup();
+    await tool('set_homework', { items: [item('gov', 'Study for the final', '2026-12-12', { subject: 'AP Gov', minutes: 120 })] });
+    await tool('set_daily_plan', { date: '2026-12-10', tasks: [{ title: 'Study AP Gov', start: '18:00', minutes: 60 }] });
+    await tool('set_daily_plan', { date: '2026-12-11', tasks: [{ title: 'Study AP Gov', start: '18:00', minutes: 60 }] });
+    await call('PATCH', `/api/tasks/${(await ids(tool, '2026-12-10'))['Study AP Gov']}`, { done: true });
+    expect(await homeworkDone(tool, 'gov')).toBe(false);
+    await call('PATCH', `/api/tasks/${(await ids(tool, '2026-12-11'))['Study AP Gov']}`, { done: true });
+    expect(await homeworkDone(tool, 'gov')).toBe(true);
+  });
+
   it('does not guess when two open assignments share a class, but does when a block names the assignment', async () => {
     const { tool, call } = await setup();
-    await tool('set_homework', { items: [item('a', 'Essay draft', '2026-12-12', { subject: 'AP Gov' }), item('b', 'Unit quiz', '2026-12-12', { subject: 'AP Gov' })] });
+    await tool('set_homework', { items: [item('a', 'Essay draft', '2026-12-12', { subject: 'AP Gov', minutes: 30 }), item('b', 'Unit quiz', '2026-12-12', { subject: 'AP Gov', minutes: 30 })] });
     await tool('set_daily_plan', { date: '2026-12-10', tasks: [{ title: 'Study AP Gov', start: '18:00', minutes: 30 }, { title: 'Essay draft', start: '19:00', minutes: 30 }] });
     const t = await ids(tool);
     await call('PATCH', `/api/tasks/${t['Study AP Gov']}`, { done: true });
@@ -131,14 +140,17 @@ describe('ticking an assignment when all its blocks are done', () => {
     expect(await homeworkDone(tool, 'b')).toBe(false);
   });
 
-  it('ignores blocks in the other plan and assignments no block names', async () => {
+  it('counts a day once even when Plan A and Plan B both have the block, and skips assignments with no estimate', async () => {
     const { tool, call } = await setup();
-    await tool('set_homework', { items: [item('gov', 'Study for the final', '2026-12-12', { subject: 'AP Gov' }), item('lit', 'Read chapter', '2026-12-12', { subject: 'AP Lit' })] });
-    await tool('set_daily_plan', { date: '2026-12-10', plan: 'A', tasks: [{ title: 'Study AP Gov', start: '18:00', minutes: 30 }, { title: 'Dinner', start: '20:30', minutes: 30 }] });
-    await tool('set_daily_plan', { date: '2026-12-10', plan: 'B', tasks: [{ title: 'Study AP Gov', start: '19:00', minutes: 30 }] });
-    const a = await ids(tool, 'A');
+    await tool('set_homework', { items: [item('gov', 'Study for the final', '2026-12-12', { subject: 'AP Gov', minutes: 120 }), item('lit', 'Read chapter', '2026-12-12', { subject: 'AP Lit', minutes: null })] });
+    await tool('set_daily_plan', { date: '2026-12-10', plan: 'A', tasks: [{ title: 'Study AP Gov', start: '18:00', minutes: 60 }, { title: 'Read AP Lit', start: '19:30', minutes: 30 }] });
+    await tool('set_daily_plan', { date: '2026-12-10', plan: 'B', tasks: [{ title: 'Study AP Gov', start: '19:00', minutes: 60 }] });
+    const a = await ids(tool, '2026-12-10', 'A');
+    const b = await ids(tool, '2026-12-10', 'B');
     await call('PATCH', `/api/tasks/${a['Study AP Gov']}`, { done: true });
-    expect(await homeworkDone(tool, 'gov')).toBe(true); // Plan B's unticked copy does not hold it back
+    await call('PATCH', `/api/tasks/${b['Study AP Gov']}`, { done: true });
+    await call('PATCH', `/api/tasks/${a['Read AP Lit']}`, { done: true });
+    expect(await homeworkDone(tool, 'gov')).toBe(false); // 60 minutes done that day, not 120
     expect(await homeworkDone(tool, 'lit')).toBe(false);
   });
 });
