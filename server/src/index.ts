@@ -5,6 +5,7 @@ import { FirebaseSite } from './firebase';
 import { handleMcpPost } from './mcp';
 import { handleMusicMcpPost } from './music';
 import { handleHomeworkApi, isHomeworkPath } from './homework-api';
+import { autoTickHomework } from './homework';
 import { handleNotesApi, isNotesPath } from './notes-api';
 import { currentMode, putWatch } from './watch';
 import { runningTask } from './running';
@@ -272,6 +273,7 @@ async function handleInner(
       if (!task) return json({ error: 'no such task' }, 404);
       await store.logEvent({ taskId: id, title: task.title, source: sourceOf(request), change: JSON.stringify(body) });
       if (patch.done !== undefined) await reconcile(store, [task], sync); // mirror the tick to the site
+      if (patch.done === true) await autoTickHomework(store, task.date, task.plan, (now ?? new Date()).getTime()); // all of an assignment's blocks done: tick it
       return json(apiView(task));
     }
     if (request.method === 'DELETE') {

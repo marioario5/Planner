@@ -53,7 +53,7 @@ import {
 } from './tasks';
 import { carriedKept } from './kept';
 import { updateMeta } from './meta';
-import { HOMEWORK_KEY, HOMEWORK_NOTE_KEY, HOMEWORK_NOTE_TEXT, MAX_ITEMS, applyHomework, applyHomeworkNote, homeworkCheck, parseHomework, parseHomeworkNote, viewHomework } from './homework';
+import { autoTickHomework, HOMEWORK_KEY, HOMEWORK_NOTE_KEY, HOMEWORK_NOTE_TEXT, MAX_ITEMS, applyHomework, applyHomeworkNote, homeworkCheck, parseHomework, parseHomeworkNote, viewHomework } from './homework';
 import { COLLEGES_KEY, MAX_SCHOOLS, MAX_STEPS, SCHOOL_STATUSES, applySchools, collegesCheck, parseSchools, viewColleges } from './colleges';
 
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -1594,6 +1594,7 @@ async function callTool(name: string, args: Json, ctx: McpContext): Promise<Json
       let task = await store.update(id, patch);
       if (!task) throw new ValidationError(`no task with id ${id}`);
       await store.logEvent({ taskId: id, title: task.title, source: 'planner tool (Claude)', change: JSON.stringify(args) });
+      if (patch.done === true) await autoTickHomework(store, task.date, task.plan, (now ?? new Date()).getTime());
       if (finishedAtMs !== null) {
         await store.setCompletedAt(id, finishedAtMs);
         task = (await store.get(id)) ?? task;

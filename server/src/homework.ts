@@ -2,7 +2,8 @@
 // Google Doc. He adds and ticks items on the phone app or the website (REST: see homework-api.ts); the daily planner reads it with
 // get_homework, and set_daily_plan checks the plan against it (homework_check).
 
-import { ValidationError, hasWords } from './tasks';
+import { updateMeta } from './meta';
+import { ValidationError, hasWords, type Plan, type TaskStore } from './tasks';
 
 export const HOMEWORK_KEY = 'homework';
 export const HOMEWORK_NOTE_KEY = 'homework_note';
@@ -147,6 +148,39 @@ export function homeworkCheck(items: HomeworkItem[], today: string, planTitles: 
     missing,
     rule: 'Every open assignment due tomorrow or sooner needs a block in today\'s plan (put the assignment title or its class in the block title), or a stated reason in Warnings. Fix the plan and publish again.',
   };
+}
+
+/**
+ * Ticks an open assignment when every block planned for it that day (in the plan he is working) is done. A block belongs to an
+ * assignment when its title names the assignment, or names its class and that class has only one open assignment (so "Study AP Gov"
+ * cannot tick two Gov assignments by mistake). An assignment no block names is left alone.
+ */
+export function autoTickAssignments(items: HomeworkItem[], blocks: { title: string; done: boolean }[], nowMs: number): { items: HomeworkItem[]; ticked: string[] } {
+  const open = items.filter((i) => !i.done);
+  const ticked: string[] = [];
+  const next = items.map((i) => {
+    if (i.done) return i;
+    let mine = blocks.filter((b) => hasWords(b.title, i.title));
+    if (mine.length === 0 && i.subject !== null) {
+      const subject = i.subject;
+      const sameClass = open.filter((o) => o.subject !== null && o.subject.toLowerCase() === subject.toLowerCase());
+      if (sameClass.length === 1) mine = blocks.filter((b) => hasWords(b.title, subject));
+    }
+    if (mine.length === 0 || !mine.every((b) => b.done)) return i;
+    ticked.push(i.id);
+    return { ...i, done: true, done_at: nowMs };
+  });
+  return { items: next, ticked };
+}
+
+/** Called after a block is ticked: ticks any assignment whose planned blocks for that day are now all done. Returns the ids it ticked. */
+export async function autoTickHomework(store: TaskStore, date: string, plan: Plan, nowMs: number): Promise<string[]> {
+  const blocks = (await store.list(date)).filter((t) => t.plan === plan).map((t) => ({ title: t.title, done: t.done }));
+  return updateMeta(store, HOMEWORK_KEY, (raw) => {
+    const items = parseHomework(raw);
+    const r = autoTickAssignments(items, blocks, nowMs);
+    return r.ticked.length === 0 ? { next: raw ?? '', result: [] as string[] } : { next: JSON.stringify(r.items), result: r.ticked };
+  });
 }
 
 export const HOMEWORK_NOTE_TEXT =
